@@ -8,7 +8,9 @@
 
 ### 从 Steam 安装
 
-在《杀戮尖塔 2》创意工坊搜索 **SpireMate · 尖塔搭子**，订阅后等 Steam 完成下载。启动游戏并在模组列表启用 SpireMate，按游戏提示重启。创意工坊条目公开前，可以先用下方的 GitHub 安装包。
+打开 [尖塔搭子 SpireMate 的 Steam 创意工坊页面](https://steamcommunity.com/sharedfiles/filedetails/?id=3855449205)，点击「订阅」，等 Steam 完成下载。启动游戏，在模组列表启用 SpireMate，按游戏提示重启。联机时房主和好友都需要启用相同版本。
+
+如果曾经手动安装过，先退出游戏，把旧的 `mods\SpireMate` 文件夹移到 `mods` 目录外备份，避免重复加载。
 
 ### 从 GitHub 安装
 

@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SupaNeko/SpireMate/releases/latest">下载完整包</a> ·
+  <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3855449205">Steam 创意工坊订阅</a> ·
+  <a href="https://github.com/SupaNeko/SpireMate/releases/latest">GitHub 完整包</a> ·
   <a href="docs/Play.md">安装和玩法</a> ·
   <a href="docs/Testing.md">测试记录</a> ·
   <a href="NOTICE.md">上游与致谢</a>
