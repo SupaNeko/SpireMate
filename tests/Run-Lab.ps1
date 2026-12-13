@@ -1,0 +1,129 @@
+param(
+    [ValidateSet("local","host","load")] [string]$Mode = "local",
+    [int]$Floors = 3, [int]$Seconds = 70, [string]$Seed = "SPIREMATE",
+    [string]$GameDir = 'D:\steam\steamapps\common\Slay the Spire 2',
+    [string]$Scenario = "normal",
+    [ValidateRange(1,3)] [int]$Mates = 1,
+    [string]$Bot = "IRONCLAD",
+    [string]$ResumeProfile = "",
+    [ValidateSet("lab","second")] [string]$Lane = "lab",
+    [string]$EngineDir = "",
+    [switch]$FromPackage,
+    [switch]$Capture,
+    [switch]$Record,
+    [switch]$WithClient,
+    [switch]$TwoGuests,
+    [switch]$ExpectFallback
+)
+$ErrorActionPreference = 'Stop'
+if ($Record) { $Capture = $true }
+$root = Split-Path -Parent $PSScriptRoot
+$lab = Join-Path $root ".work\$Lane"
+if ($TwoGuests -and $Mode -eq 'local') { throw 'Guests require an online test room' }
+$humans = if ($TwoGuests) {3} elseif ($Mode -eq 'host' -or $WithClient) {2} else {1}
+if ($humans + $Mates -gt 4) { throw 'Standard co-op has four seats' }
+$binary = Join-Path $lab "SlayTheSpire2.exe"
+$mods = Join-Path $lab 'mods\SpireMate'
+if ([IO.Path]::GetFullPath($lab) -eq [IO.Path]::GetFullPath($GameDir)) { throw "Do not run the lab on a real install" }
+if ((Test-Path -LiteralPath $lab) -and ((Get-Item -LiteralPath $lab -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe test directory' }
+if (-not (Test-Path $binary)) {
+    New-Item -Type Directory -Force $mods | Out-Null
+    Copy-Item "$GameDir\*.exe","$GameDir\*.dll","$GameDir\*.pck","$GameDir\release_info.json" $lab
+    Copy-Item "$GameDir\data_sts2_windows_x86_64" $lab -Recurse
+}
+if (Get-Process SlayTheSpire2 -ErrorAction SilentlyContinue | Where-Object Path -eq $binary) { throw 'Lab is already running' }
+
+$driver = Join-Path $lab "mods\SpireMateHarness"
+New-Item -ItemType Directory -Path $driver -Force | Out-Null
+$releaseDriver = Join-Path $PSScriptRoot "Driver\bin\Release\net9.0"
+Copy-Item "$releaseDriver\SpireMateHarness.dll","$releaseDriver\SpireMateHarness.json" $driver -Force
+$env:SPIREMATE_TEST_FIXTURE = '1'
+@'
+[application]
+config/use_custom_user_dir=true
+config/custom_user_dir_name="SpireMateLabHost"
+[debug]
+file_logging/enable_file_logging=false
+'@ | Set-Content "$lab\override.cfg" -Encoding ascii
+$modelFolder = Join-Path $mods 'models'
+New-Item -ItemType Directory -Path $modelFolder -Force | Out-Null
+if ($FromPackage) {
+    $version = (Get-Content "$root\SpireMate.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
+    $content = Join-Path $root "dist\Steam-$version\content"
+    Copy-Item "$content\SpireMate.dll","$content\SpireMate.json","$content\NOTICE.txt" -Destination $mods -Force
+    Copy-Item "$content\models\*.safetensors" -Destination $modelFolder -Force
+} else {
+    Copy-Item "$root\.work\neural\*.safetensors" -Destination $modelFolder -Force
+    Copy-Item "$root\bin\Release\net9.0\SpireMate.dll","$root\SpireMate.json" $mods -Force
+}
+$testId = Get-Date -Format 'MMdd-HHmmss-fff'
+$logs = Join-Path $root ".work\logs\$testId"
+New-Item -Type Directory -Force $logs | Out-Null
+Set-Content "$root\.work\current" $testId
+Write-Output "Lab $testId"
+function Start-LabGame([string]$role, [int]$id) {
+    $env:APPDATA = Join-Path $logs "profile-$id"
+    $profile = "$env:APPDATA\SpireMateLabHost\default\$id"
+    New-Item -Type Directory -Force $profile | Out-Null
+    if ($ResumeProfile) {
+        if ($ResumeProfile -notmatch '^\d{4}-\d{6}-\d{3}$') { throw "Invalid fixture" }
+        Copy-Item "$root\.work\logs\$ResumeProfile\profile-$id\SpireMateLabHost\default\$id\*" $profile -Recurse
+    }
+    '{"schema_version":8,"language":"zhs","mod_settings":{"mods_enabled":true},"volume_master":0,"skip_intro_logo":true,"seen_ea_disclaimer":true,"fps_limit":60,"fullscreen":false}' | Set-Content "$profile\settings.save" -Encoding ascii
+    $params = @('--headless','--force-steam=off','--audio-driver','Dummy','--log-file',"$logs\$role.log","--mate-lab=$role","--clientId=$id","--floors=$Floors","--test-seed=$Seed","--scenario=$Scenario","--bot=$Bot","--mates=$Mates","--humans=$humans")
+    if ($Capture) {
+        if ($Mode -ne 'local' -or $WithClient) { throw 'Use the local isolated test only for view captures.' }
+        $env:SPIREMATE_CAPTURE = $logs
+        if ($Record) {
+            New-Item -ItemType Directory -Path "$logs\film" | Out-Null
+            $params += '--mate-film'
+        }
+        $params = @($params | Where-Object {$_ -ne '--headless'})
+        $params += @('--windowed','--resolution','1280x720','--position','-16000,-16000','--single-window','--mate-capture','-wpos','-16000','-16000')
+    }
+    if ($role -eq "host") { $params += '--fastmp=host_standard' }
+    if ($role -like "client*") { $params += '--fastmp=join' }
+    if ($role -eq "load") { $params += '--fastmp=load' }
+    $quoted = $params | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+    $priorPath = $env:PATH
+    try {
+        # Package test processes get the Windows paths only. The harness verifier
+        # still runs in the developer's normal environment after the game exits.
+        if ($FromPackage) { $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot" }
+        Start-Process -FilePath $binary -WorkingDirectory $lab -WindowStyle Hidden -ArgumentList $quoted -PassThru
+    } finally {
+        $env:PATH = $priorPath
+    }
+}
+$oldPath = $env:APPDATA
+$env:SPIREMATE_LAB_ENGINE = if ($EngineDir) { [IO.Path]::GetFullPath($EngineDir) } elseif ($ExpectFallback) { Join-Path $logs 'deliberately-missing' } else { $null }
+$running = @()
+try {
+    $running += Start-LabGame $Mode 1
+    if ($humans -gt 1) {
+        Start-Sleep -Seconds 3
+        $running += Start-LabGame client 1001
+        if ($TwoGuests) {
+            Start-Sleep -Milliseconds 1150
+            $running += Start-LabGame client2 1002
+        }
+    }
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end -and ($running | Where-Object { !$_.HasExited })) {
+        Start-Sleep -Milliseconds 500
+        if ((Test-Path "$logs\finish")) { break }
+    }
+} finally {
+    $env:APPDATA = $oldPath
+    foreach ($process in $running) {
+        if (!$process.HasExited -and ($process.Path -eq $binary)) { $process.Kill(); $process.WaitForExit() }
+    }
+}
+Get-ChildItem "$logs\*.log" | ForEach-Object {
+    Write-Output $_.Name
+    Select-String -Path $_.FullName -Pattern 'SpireMate|Exception|[Dd]esync|[Dd]ivergence' | Select-Object -Last 5 -ExpandProperty Line
+}
+$checks = @("$root\tests\verify_lab.py", $logs, $Scenario, $humans, $Mates, $Floors)
+if ($ExpectFallback) { $checks += '--fallback' }
+python @checks
+if ($LASTEXITCODE) { throw "Integration check failed for $testId" }
