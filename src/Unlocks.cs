@@ -20,7 +20,7 @@ internal static class Unlocks
     private const int Limit = AscensionManager.maxAscensionAllowed;
 
     // The game takes a snapshot for character buttons, the local seat and the join
-    // request. Only add the four character gates to this copy. Serialized runs,
+    // request. Only add the character gates to this copy. Serialized runs,
     // timeline progress, other epochs, achievements and win counters stay intact.
     [HarmonyPatch(typeof(UnlockState), MethodType.Constructor, new[] { typeof(ProgressState) })]
     private static class Roster
@@ -32,6 +32,9 @@ internal static class Unlocks
             epochs.Add(EpochModel.GetId<Regent1Epoch>());
             epochs.Add(EpochModel.GetId<Necrobinder1Epoch>());
             epochs.Add(EpochModel.GetId<Defect1Epoch>());
+#if STS2_BETA
+            epochs.Add(EpochModel.GetId<Fool1Epoch>());
+#endif
         }
     }
 
@@ -40,10 +43,11 @@ internal static class Unlocks
     [HarmonyPatch(typeof(StartRunLobby), nameof(StartRunLobby.TryAddPlayerInFirstAvailableSlot))]
     private static class MultiplayerLimit
     {
-        static void Prefix(StartRunLobby __instance, ref int maxAscensionUnlocked)
+        // Parameter 1 is the standard cap on both builds. Beta has a separate Blitz cap.
+        static void Prefix(StartRunLobby __instance, ref int __1)
         {
             if (__instance.GameMode == GameMode.Standard && __instance.NetService.Type == NetGameType.Host)
-                maxAscensionUnlocked = Limit;
+                __1 = Limit;
         }
     }
 

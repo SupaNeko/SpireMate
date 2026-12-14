@@ -92,15 +92,28 @@ def check(args):
     host = next(log for role, log in logs.items() if not role.startswith("client"))
     observed = set()
     for role, log in logs.items():
+        if args.build:
+            assembly = {"v0.111.1": "SpireMate", "v0.115.0": "SpireMateBeta"}[args.build]
+            version = json.loads((Path(__file__).resolve().parents[1] / "SpireMate.json").read_text("utf-8"))["version"]
+            loaded = re.findall(r"\[SpireMate\] Loaded ([^\r\n]+)", log)
+            require(loaded == [f"{version}.0 for {args.build} ({assembly})"],
+                    f"{role} wrong or duplicate mod initialization: {loaded}")
+        if role.startswith("client"):
+            require("[SpireMate] Controlling " not in log, f"{role} took control of an AI seat")
         errors = re.findall(r"^.*(?:\[ERROR\]|\w+Exception:|Unidentified prompt|[Cc]hecksum mismatch|[Dd]ivergence detected|[Dd]esync detected).*", log, re.M)
         require(not errors, f"{role} errors: {errors[:2]}")
         goal = str(args.floors)
         if args.scenario == "journey":
             goal = match(r"LAB VICTORY reached final room after (\d+) floors, act=2", log)[1]
         final = match(rf"LAB PASS {role} {goal} (seats={args.mates + args.humans} [^\r\n]+)", log)
+        if args.human:
+            require(final[1].startswith(f"seats={args.mates + args.humans} {args.human} hp="),
+                    f"{role} wrong human character")
         records = match(r"LAB log (\d+) digest=(\w+) names=([^\r\n]+)", log)
         require(len(records[3].split(",")) == args.mates, f"{role} lost AI seats")
         observed.add((final[1], records.groups()))
+        if args.scenario == "fool":
+            match(r"LAB Fool status 可用箭矢 \d+ / [1-9]\d* +· +旋律 [1-3] / 3", log)
         if args.scenario == "rooms" and args.floors >= 6:
             for page in range(4):
                 require(f"LAB page {page} bounds=" in log, f"{role} missing viewer page {page}")
@@ -109,6 +122,14 @@ def check(args):
             require(log.count("LAB proactive vote") == args.floors - 1, f"{role} missing proactive vote")
             require(log.count("LAB contest ") == args.floors - 1, f"{role} did not contest")
     require(len(observed) == 1, "Clients disagree on end state or journal")
+    if args.bot:
+        count = 6 if args.build == "v0.115.0" else 5
+        seats = re.findall(rf"LAB seat (\d+) name=\S+ role=(\w+) choices={count}\b", host)
+        require(len(seats) == args.mates and seats[0][1] == args.bot, "Wrong AI roster or character menu")
+        for seat, character in seats:
+            match(rf"Controlling {character} AI={seat}\b", host)
+            if character == "FOOL" and not args.fallback:
+                require("SpireNet ready: FOOL" in host, "Fool did not use its own policy")
     if args.humans > 1 and "load" not in logs:
         require("LAB bound loopback" in host, "Loopback binding not confirmed")
     if args.fallback:
@@ -134,6 +155,8 @@ def check(args):
         require("LAB rewards before departure" in host, "AI did not finish rewards before leaving")
     if args.scenario == "ally":
         require("LAB ally energy target=" in host, "No multiplayer card played")
+    if args.scenario == "fool":
+        match(r"Turn \d+ play (WAH_|KI_|CHO_)", host)
     print(f"Verified {args.scenario}, {len(logs)} game process(es), {args.mates} AI, {count} journal records, digest {checksum}")
 
 
@@ -145,5 +168,8 @@ if __name__ == "__main__":
     parser.add_argument("mates", type=int)
     parser.add_argument("floors", type=int)
     parser.add_argument("--fallback", action="store_true")
+    parser.add_argument("--human")
+    parser.add_argument("--bot")
+    parser.add_argument("--build")
     parser.add_argument("--baseline", type=Path, help="Optional reference rolls profile directory for early votes")
     check(parser.parse_args())

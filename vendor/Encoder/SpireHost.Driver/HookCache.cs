@@ -85,7 +85,11 @@ internal sealed partial class HookCache
         }
         _state = state;
         // Hook.IterateCombatHookListeners (Hooks/Hook.cs:178 + its iterator): nothing when the combat is ending
+#if STS2_BETA
+        _skipCombatEffects = CombatManager.Instance.ShouldSkipCombatEffect;
+#else
         _skipCombatEffects = (CombatManager.Instance.IsOverOrEnding && !CombatManager.Instance.IsStarting);
+#endif
         foreach (AbstractModel m in state.IterateHookListeners())
         {
             Listeners++;

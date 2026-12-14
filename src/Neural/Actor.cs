@@ -29,6 +29,7 @@ internal sealed class Actor
             case "DEFECT": run = Net_DEFECT.Run; checksum = Net_DEFECT.Sha256; break;
             case "REGENT": run = Net_REGENT.Run; checksum = Net_REGENT.Sha256; break;
             case "NECROBINDER": run = Net_NECROBINDER.Run; checksum = Net_NECROBINDER.Sha256; break;
+            case "FOOL": run = Net_FOOL.Run; checksum = Net_FOOL.Sha256; break;
             default: throw new InvalidDataException("Unknown character " + role);
         }
         using var f = File.OpenRead(Path.Combine(directory, role+".safetensors"));

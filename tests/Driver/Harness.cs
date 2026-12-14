@@ -5,6 +5,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
 
 [assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo("SpireMate")]
+[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo("SpireMateBeta")]
 
 namespace SpireMate;
 

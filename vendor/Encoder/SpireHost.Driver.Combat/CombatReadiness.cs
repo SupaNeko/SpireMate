@@ -129,7 +129,11 @@ public static class CombatReadiness
         {
             return false;
         }
+#if STS2_BETA
+        return cm.CanUnEndTurn(player);
+#else
         return !turn.EndingPlayerTurnPhaseOne && !turn.EndingPlayerTurnPhaseTwo;
+#endif
     }
 
     internal static ActionQueueSet.ActionQueue? FindQueue(ActionQueueSet set, ulong ownerId)

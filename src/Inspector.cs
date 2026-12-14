@@ -221,9 +221,18 @@ internal sealed partial class Inspector
         cards.Text = T("卡牌  ", "Cards  ") + p.Deck.Cards.Count;
         relics.Text = T("遗物  ", "Relics  ") + p.Relics.Count;
         var pcs = p.PlayerCombatState;
+        string resources = "";
+#if STS2_BETA
+        if (page == 0 && pcs != null && p.Character.Id.Entry == "FOOL" && CombatManager.Instance.IsInProgress)
+        {
+            int notes = MegaCrit.Sts2.Core.Commands.MelodyCmd.MelodyCount(p);
+            resources = T($"可用箭矢 {pcs.AvailableArrowCount} / {pcs._arrows.Count}   ·   旋律 {notes} / 3",
+                $"Arrows {pcs.AvailableArrowCount} / {pcs._arrows.Count}   ·   Melodies {notes} / 3");
+        }
+#endif
         string snapshot = page switch
         {
-            0 => string.Join(",", p.Relics.Select(r => r.Id.Entry)) + "|" +
+            0 => resources + "|" + string.Join(",", p.Relics.Select(r => r.Id.Entry)) + "|" +
                  string.Join(",", p.PotionSlots.Select(q => q?.Id.Entry)) + "|" +
                  (pcs == null ? "-" : $"{pcs.Energy}:{pcs.TurnNumber}:{p.Creature.Block}:" +
                     string.Join(",", pcs.Hand.Cards.Select(c => c.Id.Entry + c.CurrentUpgradeLevel))),
@@ -233,7 +242,7 @@ internal sealed partial class Inspector
         if (previous == snapshot && body.GetChildCount() != 0) return;
         previous = snapshot;
         Ui.Empty(body);
-        if (page == 0) Overview(p);
+        if (page == 0) Overview(p, resources);
         else if (page == 1) Deck(p);
         else History(p, page == 3);
     }

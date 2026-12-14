@@ -13,7 +13,7 @@ internal sealed partial class Team
     private bool Event(ulong now)
     {
         var sync = Manager.EventSynchronizer;
-        if (sync.Events.Count < Run.Players.Count) return true;
+        if (sync.Events.Count() < Run.Players.Count) return true;
         var ev = sync.GetEventForPlayer(Bot);
         if (ev == null || ev.IsFinished) return false;
         var options = ev.CurrentOptions;

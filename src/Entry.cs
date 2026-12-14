@@ -1,3 +1,6 @@
+#if !STS2_BETA
+extern alias beta;
+#endif
 using System;
 using System.Reflection;
 using Godot;
@@ -9,7 +12,9 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireMate;
 
+#if !STS2_BETA
 [ModInitializer(nameof(Initialize))]
+#endif
 public static class Entry
 {
     private static SceneTree? tree;
@@ -20,16 +25,25 @@ public static class Entry
     public static void Initialize()
     {
         var build = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo;
-        if (build is not { Version: "v0.111.1", MainAssemblyHash: 28247836 })
+#if STS2_BETA
+        if (build is not { Version: "v0.115.0", MainAssemblyHash: 241414375 })
+#else
+        if (build is { Version: "v0.115.0", MainAssemblyHash: 241414375 })
         {
-            Info($"Unsupported game build {build?.Version ?? "unknown"}. Expected v0.111.1 (cc1f9462). AI disabled.");
+            StartBeta();
+            return;
+        }
+        if (build is not { Version: "v0.111.1", MainAssemblyHash: 28247836 })
+#endif
+        {
+            Info($"Unsupported game build {build?.Version ?? "unknown"} ({build?.MainAssemblyHash}). AI disabled.");
             return;
         }
         var h = new Harmony("spiremate.coop");
         try
         {
             h.PatchAll(Assembly.GetExecutingAssembly());
-            Info("Loaded " + typeof(Entry).Assembly.GetName().Version);
+            Info($"Loaded {typeof(Entry).Assembly.GetName().Version} for {build.Version} ({typeof(Entry).Assembly.GetName().Name})");
         }
         catch (Exception e)
         {
@@ -38,6 +52,18 @@ public static class Entry
             throw;
         }
     }
+
+#if !STS2_BETA
+    // The game itself loads the manifest's extra_dlls on v0.115.0. v0.111.1
+    // ignores the field, so keep the reference out of the stable JIT path.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void StartBeta()
+    {
+        if (typeof(beta::SpireMate.Entry).Assembly.GetName().Version != typeof(Entry).Assembly.GetName().Version)
+            throw new InvalidOperationException("SpireMate files are from different releases. Reinstall the complete mod.");
+        beta::SpireMate.Entry.Initialize();
+    }
+#endif
 
     internal static void Info(string message) => MegaCrit.Sts2.Core.Logging.Log.Info("[SpireMate] " + message);
     internal static void Error(Exception e)

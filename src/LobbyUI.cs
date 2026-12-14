@@ -62,7 +62,7 @@ internal static partial class LobbyUI
             if (lobby?.NetService.Type != NetGameType.Host || lobby.GameMode != MegaCrit.Sts2.Core.Runs.GameMode.Standard) { ClearBar(__instance); return; }
             var bar = Bar(__instance);
             var roles = ModelDb.AllCharacters
-                .Where(c => c.Id.Entry is "IRONCLAD" or "SILENT" or "REGENT" or "NECROBINDER" or "DEFECT")
+                .Where(Lobby.Supports)
                 .OrderBy(c => c.Id.Entry == "IRONCLAD" ? 0 : c.Id.Entry == "SILENT" ? 1 : 2).ToArray();
             if (roles.Length == 0) return;
             Build(__instance, lobby, roles, bar);

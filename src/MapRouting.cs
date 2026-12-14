@@ -64,7 +64,7 @@ internal sealed partial class Team
         if (room is EventRoom)
         {
             var events = Manager.EventSynchronizer;
-            if (events.Events.Count < Run.Players.Count || events._pendingOptionTasks.Any(t => !t.IsCompleted))
+            if (events.Events.Count() < Run.Players.Count || events._pendingOptionTasks.Any(t => !t.IsCompleted))
                 return false;
             var ev = events.GetEventForPlayer(Bot);
             if (!ev.IsFinished && (ev.CurrentOptions.Count == 0 || ev.CurrentOptions.Any(o => !o.IsProceed)))

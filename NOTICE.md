@@ -12,13 +12,13 @@ Thank you to **YuuLuo** for the work that made these AI teammates possible.
   The observation encoder, vocabulary, publicizer, supporting inference code
   and selected helpers are adapted from revision
   [836b795](https://github.com/YuuLuo/spire-advisor/tree/836b795ff775b351912c9b9ce98aeb3a9e04a3fa).
-  The preview guard also incorporates changes from
+  The preview guard and v0.115.0 observation bindings also incorporate changes from
   [e4e55d5](https://github.com/YuuLuo/spire-advisor/tree/e4e55d5c72b6e3ef425ffd2249d6d971ad799e6a).
   See [vendor/LICENSE-SpireAdvisor.txt](vendor/LICENSE-SpireAdvisor.txt).
 - [SpireNet](https://github.com/YuuLuo/spirenet) © 2026 YuuLuo, MIT.
   Model definitions and preprocessing derive from
   [192d5c6](https://github.com/YuuLuo/spirenet/tree/192d5c650e8156481db515c67fc5fa182e6c7a13).
-  The five trained policies come from the
+  The six trained policies (including the Fool on the beta branch) come from the
   [v2.1 release](https://github.com/YuuLuo/spirenet/releases/tag/v2.1).
   Source weight digests are recorded in [engine/models.sha256](engine/models.sha256).
   See [vendor/LICENSE-SpireNet.txt](vendor/LICENSE-SpireNet.txt).
@@ -30,4 +30,4 @@ includes the transformed weights and the full license texts in NOTICE.txt.
 Python, PyTorch and NumPy are developer tools only. None ship with the mod.
 
 本项目由 SupaNeko 与贡献者独立开发。感谢 YuuLuo 开源 SpireAdvisor 与
-SpireNet 以及五个职业的预训练模型。上游作者和游戏开发商均未参与本模组的发布。
+SpireNet 以及六个职业的预训练模型。上游作者和游戏开发商均未参与本模组的发布。

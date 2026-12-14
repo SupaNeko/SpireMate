@@ -496,6 +496,16 @@ public sealed partial class ObsEncoder
             row[SeatC.ReadyToEndTurn] = cm.IsPlayerReadyToEndTurn(p) ? 1 : 0;
             row[SeatC.TurnNumber] = pcs.TurnNumber;
             int slots = 0, available = 0;
+#if STS2_BETA
+            foreach (var a in pcs._arrows)
+            {
+                slots++;
+                if (a.IsAvailable)
+                {
+                    available++;
+                }
+            }
+#endif
             row[SeatC.ArrowSlots] = slots;
             row[SeatC.ArrowsAvailable] = available;
             row[SeatC.MelodyBits] = MelodyBits(p);

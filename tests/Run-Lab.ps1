@@ -4,7 +4,8 @@ param(
     [string]$GameDir = 'D:\steam\steamapps\common\Slay the Spire 2',
     [string]$Scenario = "normal",
     [ValidateRange(1,3)] [int]$Mates = 1,
-    [string]$Bot = "IRONCLAD",
+    [ValidateSet("IRONCLAD","SILENT","DEFECT","REGENT","NECROBINDER","FOOL")] [string]$Bot = "IRONCLAD",
+    [ValidateSet("IRONCLAD","SILENT","DEFECT","REGENT","NECROBINDER","FOOL")] [string]$Human,
     [string]$ResumeProfile = "",
     [ValidateSet("lab","second")] [string]$Lane = "lab",
     [string]$EngineDir = "",
@@ -16,6 +17,7 @@ param(
     [switch]$ExpectFallback
 )
 $ErrorActionPreference = 'Stop'
+$Bot = $Bot.ToUpperInvariant()
 if ($Record) { $Capture = $true }
 $root = Split-Path -Parent $PSScriptRoot
 $lab = Join-Path $root ".work\$Lane"
@@ -24,6 +26,10 @@ $humans = if ($TwoGuests) {3} elseif ($Mode -eq 'host' -or $WithClient) {2} else
 if ($humans + $Mates -gt 4) { throw 'Standard co-op has four seats' }
 $binary = Join-Path $lab "SlayTheSpire2.exe"
 $mods = Join-Path $lab 'mods\SpireMate'
+$release = Get-Content -LiteralPath "$GameDir\release_info.json" -Raw | ConvertFrom-Json
+if (($Bot -eq 'FOOL' -or $Human -eq 'FOOL') -and $release.version -eq 'v0.111.1') {
+    throw 'Fool requires the public-beta branch.'
+}
 if ([IO.Path]::GetFullPath($lab) -eq [IO.Path]::GetFullPath($GameDir)) { throw "Do not run the lab on a real install" }
 if ((Test-Path -LiteralPath $lab) -and ((Get-Item -LiteralPath $lab -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe test directory' }
 if (-not (Test-Path $binary)) {
@@ -31,11 +37,16 @@ if (-not (Test-Path $binary)) {
     Copy-Item "$GameDir\*.exe","$GameDir\*.dll","$GameDir\*.pck","$GameDir\release_info.json" $lab
     Copy-Item "$GameDir\data_sts2_windows_x86_64" $lab -Recurse
 }
+if ((Get-FileHash -LiteralPath "$lab\data_sts2_windows_x86_64\sts2.dll").Hash -ne
+    (Get-FileHash -LiteralPath "$GameDir\data_sts2_windows_x86_64\sts2.dll").Hash) {
+    throw "Lab $Lane belongs to a different game build. Use a separate -Lane."
+}
 if (Get-Process SlayTheSpire2 -ErrorAction SilentlyContinue | Where-Object Path -eq $binary) { throw 'Lab is already running' }
 
 $driver = Join-Path $lab "mods\SpireMateHarness"
 New-Item -ItemType Directory -Path $driver -Force | Out-Null
-$releaseDriver = Join-Path $PSScriptRoot "Driver\bin\Release\net9.0"
+$configuration = if ($release.version -eq 'v0.115.0') { 'Beta' } else { 'Release' }
+$releaseDriver = Join-Path $PSScriptRoot "Driver\bin\$configuration\net9.0"
 Copy-Item "$releaseDriver\SpireMateHarness.dll","$releaseDriver\SpireMateHarness.json" $driver -Force
 $env:SPIREMATE_TEST_FIXTURE = '1'
 @'
@@ -50,11 +61,11 @@ New-Item -ItemType Directory -Path $modelFolder -Force | Out-Null
 if ($FromPackage) {
     $version = (Get-Content "$root\SpireMate.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version
     $content = Join-Path $root "dist\Steam-$version\content"
-    Copy-Item "$content\SpireMate.dll","$content\SpireMate.json","$content\NOTICE.txt" -Destination $mods -Force
+    Copy-Item "$content\SpireMate.dll","$content\SpireMateBeta.dll","$content\SpireMate.json","$content\NOTICE.txt" -Destination $mods -Force
     Copy-Item "$content\models\*.safetensors" -Destination $modelFolder -Force
 } else {
     Copy-Item "$root\.work\neural\*.safetensors" -Destination $modelFolder -Force
-    Copy-Item "$root\bin\Release\net9.0\SpireMate.dll","$root\SpireMate.json" $mods -Force
+    Copy-Item "$root\bin\Release\net9.0\SpireMate.dll","$root\bin\Beta\net9.0\SpireMateBeta.dll","$root\SpireMate.json" $mods -Force
 }
 $testId = Get-Date -Format 'MMdd-HHmmss-fff'
 $logs = Join-Path $root ".work\logs\$testId"
@@ -71,6 +82,7 @@ function Start-LabGame([string]$role, [int]$id) {
     }
     '{"schema_version":8,"language":"zhs","mod_settings":{"mods_enabled":true},"volume_master":0,"skip_intro_logo":true,"seen_ea_disclaimer":true,"fps_limit":60,"fullscreen":false}' | Set-Content "$profile\settings.save" -Encoding ascii
     $params = @('--headless','--force-steam=off','--audio-driver','Dummy','--log-file',"$logs\$role.log","--mate-lab=$role","--clientId=$id","--floors=$Floors","--test-seed=$Seed","--scenario=$Scenario","--bot=$Bot","--mates=$Mates","--humans=$humans")
+    if ($Human) { $params += "--human=$($Human.ToUpperInvariant())" }
     if ($Capture) {
         if ($Mode -ne 'local' -or $WithClient) { throw 'Use the local isolated test only for view captures.' }
         $env:SPIREMATE_CAPTURE = $logs
@@ -123,7 +135,9 @@ Get-ChildItem "$logs\*.log" | ForEach-Object {
     Write-Output $_.Name
     Select-String -Path $_.FullName -Pattern 'SpireMate|Exception|[Dd]esync|[Dd]ivergence' | Select-Object -Last 5 -ExpandProperty Line
 }
-$checks = @("$root\tests\verify_lab.py", $logs, $Scenario, $humans, $Mates, $Floors)
+$checks = @("$root\tests\verify_lab.py", $logs, $Scenario, $humans, $Mates, $Floors, '--build', $release.version)
 if ($ExpectFallback) { $checks += '--fallback' }
+if ($Human) { $checks += @('--human', $Human.ToUpperInvariant()) }
+if ($Mode -ne 'load') { $checks += @('--bot', $Bot) }
 python @checks
 if ($LASTEXITCODE) { throw "Integration check failed for $testId" }

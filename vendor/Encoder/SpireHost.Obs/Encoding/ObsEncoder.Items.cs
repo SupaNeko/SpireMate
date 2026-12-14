@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-
+#if STS2_BETA
+using MegaCrit.Sts2.Core.Entities.FoolArrows;
+#endif
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Relics;
@@ -207,5 +209,24 @@ public sealed partial class ObsEncoder
                 row[OrbC.Evoke] = (int)orbs[i].EvokeVal;
             }
         }
+#if STS2_BETA
+        for (int s = 0; s < _nSeats; s++)
+        {
+            PlayerCombatState? pcs = players[s].PlayerCombatState;
+            if (pcs == null)
+            {
+                continue;
+            }
+            int slot = 0;
+            foreach (ArrowSlot a in pcs._arrows)
+            {
+                int r = _w.AddRow(T.Arrows);
+                Span<int> row = _w.Row(T.Arrows, r);
+                row[ArrowC.Seat] = s;
+                row[ArrowC.Slot] = slot++;
+                row[ArrowC.Status] = Enum(Ev.ArrowStatus, (int)a.Status);
+            }
+        }
+#endif
     }
 }

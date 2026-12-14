@@ -15,12 +15,19 @@ using MegaCrit.Sts2.Core.Multiplayer.Transport;
 using MegaCrit.Sts2.Core.Nodes.Multiplayer;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
+#if STS2_BETA
+using SpireMateNotice = SpireMate.SpireMateBetaNotice;
+#endif
 
 namespace SpireMate;
 
 // Discovered by the game's mod message registry. This is strictly display data.
 // It is never used as input to a decision, action, vote, or inventory update.
+#if STS2_BETA
+public struct SpireMateBetaNotice : INetMessage
+#else
 public struct SpireMateNotice : INetMessage
+#endif
 {
     internal byte Slot;
     internal byte Kind;

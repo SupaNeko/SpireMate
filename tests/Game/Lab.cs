@@ -5,6 +5,7 @@ using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Cards;
@@ -111,6 +112,29 @@ internal static class Lab
         }
     }
 
+#if STS2_BETA
+    // Supply melody and arrow cards on floor one. The regular bot chooses its
+    // own actions and targets. No changes to cards, costs or combat outcomes.
+    [HarmonyPatch(typeof(Player), "PopulateStartingDeck")]
+    static class FoolDeck
+    {
+        static bool Prefix(Player __instance)
+        {
+            if (CommandLineHelper.GetValue("scenario") != "fool" || __instance.NetId != Lobby.BotId) return true;
+            if (__instance.Character.Id.Entry != "FOOL") throw new Exception("Expected Fool AI");
+            CardModel[] cards = [ModelDb.Card<FoolishShot>(), ModelDb.Card<WahChoKi>(),
+                ModelDb.Card<KiWhip>(), ModelDb.Card<ChoLimbs>(), ModelDb.Card<WahBlast>()];
+            for (int i = 0; i < 10; i++)
+            {
+                var card = cards[i % cards.Length].ToMutable();
+                card.FloorAddedToDeck = 1;
+                __instance.Deck.AddInternal(card, -1);
+            }
+            return false;
+        }
+    }
+#endif
+
     [HarmonyPatch(typeof(Player), "PopulateStartingDeck")]
     static class AllyDeck
     {
@@ -143,6 +167,7 @@ internal static class Lab
     static ulong logAt;
     static bool started;
     static bool configured;
+    static bool humanSelected;
     static int rosterStage;
     static string TestName(int slot) => ViewerProbe.Recording ? (slot switch { 0 => "星火", 1 => "阿栗", _ => "初雪" }) : "星火" + (slot + 1);
     static string LogDigest()
@@ -152,6 +177,20 @@ internal static class Lab
     }
     static AbstractRoom? fighting;
     static AbstractRoom? advanced;
+    // A simulated guest sends a request before the host's acknowledgement
+    // appears in its local queue. Wait even if the queue still looks empty.
+    static GameAction? pendingGuestAction;
+
+    [HarmonyPatch(typeof(ActionQueueSynchronizer), "EnqueueAction")]
+    static class GuestAcknowledgement
+    {
+        static void Postfix(GameAction action)
+        {
+            if (pendingGuestAction is { } request && action.OwnerId == request.OwnerId &&
+                action.GetType() == request.GetType()) pendingGuestAction = null;
+        }
+    }
+
     static string? role;
     static int limit;
     static bool quit;
@@ -235,14 +274,27 @@ internal static class Lab
             bool guest = role.StartsWith("client", StringComparison.Ordinal);
             if (guest && select.FindChild("ToggleAI", true, false) != null)
                 throw new Exception("LAB guest can see AI management");
+            NCharacterSelectButton Avatar(string id)
+            {
+                var button = select._charButtonContainer.GetChildren().OfType<NCharacterSelectButton>()
+                    .FirstOrDefault(c => c.Character?.Id.Entry == id);
+                if (button == null || button.IsLocked) throw new Exception("LAB locked or missing " + id);
+                return button;
+            }
+            if (!humanSelected && CommandLineHelper.GetValue("human") is { Length: > 0 } human)
+            {
+                Avatar(human).Select();
+                humanSelected = true;
+                next = now + 750;
+                return;
+            }
             if (role == "local" && CommandLineHelper.GetValue("scenario") == "roster" && rosterStage < 3)
             {
                 if (rosterStage > 0) ViewerProbe.Snap(rosterStage == 1 ? "silent" : "defect");
                 if (rosterStage++ < 2)
                 {
                     string id = rosterStage == 1 ? "SILENT" : "DEFECT";
-                    var avatar = (NCharacterSelectButton)select.FindChild(id + "_button", true, false);
-                    avatar.Select();
+                    Avatar(id).Select();
                     next = now + 1850;
                     return;
                 }
@@ -251,6 +303,8 @@ internal static class Lab
             {
                 if (role == "host" && CommandLineHelper.GetValue("scenario") == "rooms" && lobby.Players.Count(p => !Lobby.IsBot(p.id)) < humans) return;
                 T Find<T>(string name) where T : Node => (T)(select.FindChild(name, true, false) ?? throw new Exception("No " + name));
+                if (lobby.MaxAscension != 10) throw new Exception("LAB standard ascension cap " + lobby.MaxAscension);
+                foreach (var model in ModelDb.AllCharacters.Where(Lobby.Supports)) _ = Avatar(model.Id.Entry);
                 var add = Find<Button>("ToggleAI");
                 var current = lobby.Players.Count(p => Lobby.IsBot(p.id));
                 if (current < target)
@@ -274,7 +328,8 @@ internal static class Lab
                     var chooser = Find<OptionButton>("MateClass" + (i + 1));
                     var model = i == 0 ? selected : ModelDb.AllCharacters.First(c => c.Id.Entry == (i == 1 ? "IRONCLAD" : "DEFECT"));
                     int idx = Enumerable.Range(0, chooser.ItemCount).FirstOrDefault(k => chooser.GetItemText(k) == Caption.Title(model), -1);
-                    if (idx < 0 || chooser.Disabled || chooser.ItemCount != 5)
+                    int expected = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version == "v0.115.0" ? 6 : 5;
+                    if (idx < 0 || chooser.Disabled || chooser.ItemCount != expected)
                         throw new Exception("LAB missing playable AI character: " + model.Id.Entry);
                     chooser.Select(idx);
                     chooser.EmitSignal(OptionButton.SignalName.ItemSelected, idx);
@@ -315,6 +370,7 @@ internal static class Lab
         if (me == null) return;
         if (entered != run.CurrentRoom)
         {
+            pendingGuestAction = null;
             entered = run.CurrentRoom;
             next = now + (entered is MapRoom ? 4400UL :
                 entered is TreasureRoom && CommandLineHelper.GetValue("scenario") == "early" ? 0UL : 700UL);
@@ -339,14 +395,17 @@ internal static class Lab
         if (cm.IsInProgress)
         {
             fighting = run.CurrentRoom;
+            if (pendingGuestAction != null) return;
             if (CombatReadiness.Engine(cm, rm, out var state) != NotReady.Ready || state == null ||
                 CombatReadiness.Seat(cm, rm, me, true) != NotReady.Ready) return;
             var enemy = state.Enemies.FirstOrDefault(e => e.IsHittable);
             var card = me.PlayerCombatState!.Hand.Cards.FirstOrDefault(c => c.CanPlay() && (c.IsValidTarget(enemy) || c.IsValidTarget(null)));
             if (ViewerProbe.Recording) next = now + 840;
-            rm.ActionQueueSynchronizer.RequestEnqueue(card == null
+            GameAction request = card == null
                 ? new EndPlayerTurnAction(me, me.PlayerCombatState.TurnNumber)
-                : new PlayCardAction(card, card.IsValidTarget(null) ? null : enemy));
+                : new PlayCardAction(card, card.IsValidTarget(null) ? null : enemy);
+            if (role.StartsWith("client", StringComparison.Ordinal)) pendingGuestAction = request;
+            rm.ActionQueueSynchronizer.RequestEnqueue(request);
             return;
         }
         var rewards = rm.RewardsSetSynchronizer.GetRewardStateForPlayer(me);
@@ -367,7 +426,7 @@ internal static class Lab
             }
             if (run.CurrentRoomCount > 1 && fight.ShouldResumeParentEventAfterCombat != false)
             {
-                if (advanced != fight) { advanced = fight; _ = rm.ProceedFromTerminalRewardsScreen(); }
+                if (advanced != fight) { advanced = fight; rm.ProceedFromTerminalRewardsScreen(); }
                 return;
             }
             if (NMapScreen.Instance?.IsTravelEnabled != true) return;

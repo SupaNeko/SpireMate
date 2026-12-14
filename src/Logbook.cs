@@ -121,7 +121,7 @@ internal sealed partial class Team
         if (ctx.InCombat) BattleNote(line); else Note(line);
     }
 
-    private void RecordPurchase(MerchantEntry item)
+    private static string PurchaseLabel(MerchantEntry item)
     {
         string chosen = item switch
         {
@@ -130,6 +130,6 @@ internal sealed partial class Team
             MerchantPotionEntry potion => Title(potion.Model),
             _ => T("移除卡牌", "Card removal")
         };
-        Note(T("商店  ", "Shop  ") + chosen + T($"   ·   花费 {item.Cost} 金币", $"   ·   {item.Cost} gold"));
+        return T("商店  ", "Shop  ") + chosen + T($"   ·   花费 {item.Cost} 金币", $"   ·   {item.Cost} gold");
     }
 }

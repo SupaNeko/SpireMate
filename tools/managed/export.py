@@ -326,7 +326,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--models", type=Path, default=ENGINE/"models")
     p.add_argument("--out", type=Path, default=ROOT/".work"/"neural")
-    p.add_argument("--role", choices=("IRONCLAD", "SILENT", "DEFECT", "NECROBINDER", "REGENT"))
+    p.add_argument("--role", choices=("IRONCLAD", "SILENT", "DEFECT", "NECROBINDER", "REGENT", "FOOL"))
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)

@@ -86,6 +86,12 @@ internal sealed partial class HookCache
         {
             o |= Ov.DamageMultiplicative;
         }
+#if STS2_BETA
+        if (Overrides(t, nameof(AbstractModel.ModifyDamageMultiplicativeLate), s_dmgSig))
+        {
+            o |= Ov.DamageMultiplicativeLate;
+        }
+#endif
         if (Overrides(t, nameof(AbstractModel.ModifyDamageCap), s_dmgCapSig))
         {
             o |= Ov.DamageCap;
@@ -294,6 +300,12 @@ internal sealed partial class HookCache
             {
                 num *= _dmgMul[i].ModifyDamageMultiplicative(target, num, props, dealer, cardSource, cardPlay);
             }
+#if STS2_BETA
+            for (int i = 0; i < _dmgMulLate.Count; i++)
+            {
+                num *= _dmgMulLate[i].ModifyDamageMultiplicativeLate(target, num, props, dealer, cardSource, cardPlay);
+            }
+#endif
         }
         if (modifyDamageHookType.HasFlag(ModifyDamageHookType.Cap))
         {
@@ -333,9 +345,15 @@ internal sealed partial class HookCache
         {
             PhantomBladesPower => (skipMask & OnceDmgSkipPhantomBlades) != 0,
             VigorPower => (skipMask & OnceDmgSkipVigor) != 0,
+#if STS2_BETA
+            AimPower => (skipMask & OnceDmgSkipAim) != 0,
+#endif
             LethalityPower => (skipMask & OnceDmgSkipLethality) != 0,
             PenNib => (skipMask & OnceDmgSkipPenNib) != 0,
             GigantificationPower => (skipMask & OnceDmgSkipGigantification) != 0,
+#if STS2_BETA
+            QuietusPower => (skipMask & OnceDmgSkipQuietus) != 0,
+#endif
             _ => false,
         };
     }
@@ -344,6 +362,9 @@ internal sealed partial class HookCache
     {
         return m switch
         {
+#if STS2_BETA
+            StretchPower => (skipMask & OnceBlkSkipStretch) != 0,
+#endif
             UnmovablePower => (skipMask & OnceBlkSkipUnmovable) != 0,
             Vambrace => (skipMask & OnceBlkSkipVambrace) != 0,
             PaelsLegion => (skipMask & OnceBlkSkipPaelsLegion) != 0,
@@ -383,6 +404,15 @@ internal sealed partial class HookCache
                     num *= _dmgMul[i].ModifyDamageMultiplicative(target, num, props, dealer, cardSource, null);
                 }
             }
+#if STS2_BETA
+            for (int i = 0; i < _dmgMulLate.Count; i++)
+            {
+                if (!ShouldSkipDamageOnce(_dmgMulLate[i], skipMask))
+                {
+                    num *= _dmgMulLate[i].ModifyDamageMultiplicativeLate(target, num, props, dealer, cardSource, null);
+                }
+            }
+#endif
             decimal cap = decimal.MaxValue;
             for (int i = 0; i < _dmgCap.Count; i++)
             {
@@ -413,6 +443,15 @@ internal sealed partial class HookCache
                     num *= m.ModifyDamageMultiplicative(target, num, props, dealer, cardSource, null);
                 }
             }
+#if STS2_BETA
+            foreach (AbstractModel m in runState.IterateHookListeners(combatState))
+            {
+                if (!ShouldSkipDamageOnce(m, skipMask))
+                {
+                    num *= m.ModifyDamageMultiplicativeLate(target, num, props, dealer, cardSource, null);
+                }
+            }
+#endif
             decimal cap = decimal.MaxValue;
             foreach (AbstractModel m in runState.IterateHookListeners(combatState))
             {
@@ -467,7 +506,11 @@ internal sealed partial class HookCache
                 }
             }
         }
+#if STS2_BETA
+        else if (!CombatManager.Instance.ShouldSkipCombatEffect)
+#else
         else if (!(CombatManager.Instance.IsOverOrEnding && !CombatManager.Instance.IsStarting))
+#endif
         {
             foreach (AbstractModel m in combatState.IterateHookListeners())
             {
@@ -782,7 +825,17 @@ internal sealed partial class HookCache
 
     private static decimal PreviewDamageResultSum(IRunState runState, ICombatState? combatState, Creature target, decimal damage, ValueProp props, Creature? dealer, CardModel cardSource)
     {
+#if STS2_BETA
+        List<DamageResult> list = CreatureCmd.GetDamageResultsPreview(runState, combatState, target, damage, props, dealer, cardSource, DamagePreviewTiming.Immediate);
+        int sum = 0;
+        for (int i = 0; i < list.Count; i++)
+        {
+            sum += list[i].TotalDamage + list[i].OverkillDamage;
+        }
+        return sum;
+#else
         return damage; // 0.111.1 DamageVar.UpdateCardPreview
+#endif
     }
 
     /// <summary>OstyDamageVar.UpdateCardPreview (Localization.DynamicVars/OstyDamageVar.cs).</summary>

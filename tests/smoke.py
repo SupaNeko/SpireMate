@@ -18,9 +18,10 @@ def check(dist: Path):
     version = json.loads(manifest.read_text("utf-8"))["version"]
     filename = f"SpireMate-{version}-win64.zip"
     content = dist / f"Steam-{version}/content"
-    expected = {f"models/{r}.safetensors" for r in ROLES} | {"SpireMate.dll", "SpireMate.json", "NOTICE.txt"}
+    expected = {f"models/{r}.safetensors" for r in ROLES} | {"SpireMate.dll", "SpireMateBeta.dll", "SpireMate.json", "NOTICE.txt"}
     hashes = {"models/" + path.name: sha for path, sha in checked_models()}
     hashes.update({"SpireMate.dll": digest(ROOT / "bin/Release/net9.0/SpireMate.dll"),
+                   "SpireMateBeta.dll": digest(ROOT / "bin/Beta/net9.0/SpireMateBeta.dll"),
                    "SpireMate.json": digest(manifest),
                    "NOTICE.txt": hashlib.sha256(notice().encode()).hexdigest()})
     if (dist / "SHA256SUMS.txt").read_text("ascii").split() != [digest(dist / filename), filename]:
@@ -36,7 +37,7 @@ def check(dist: Path):
             if not sha == digest(content / name) == hashes[name]:
                 raise ValueError("Unexpected file " + name)
             print("OK", name)
-    print("Verified all five models, embedded license notices and identical Workshop / manual files.")
+    print(f"Verified {len(ROLES)} models, embedded license notices and identical Workshop / manual files.")
 
 
 if __name__ == "__main__":

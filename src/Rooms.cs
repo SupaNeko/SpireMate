@@ -166,7 +166,11 @@ internal sealed partial class Team
         votedChest = room;
         Entry.Info($"Treasure vote player={Bot.NetId} index={index} wants={wanted.Id.Entry}");
         Note(T("宝箱首选  ", "Chest vote  ") + Title(wanted));
+#if STS2_BETA
+        Submit(new PickRelicAction(Bot, index, sync._currentRound));
+#else
         Submit(new PickRelicAction(Bot, index));
+#endif
         return true;
     }
 

@@ -26,18 +26,25 @@ def collect(folder: Path) -> str:
             or description["id"] != "SpireMate" or description["dependencies"]
             or f"<Version>{version}</Version>" not in (ROOT / "SpireMate.csproj").read_text("utf-8")):
         raise ValueError("Check manifest and assembly versions")
-    artifact = ROOT / "bin/Release/net9.0/SpireMate.dll"
-    binary = artifact.read_bytes()
-    if "SpireMateHarness".encode() in binary or b"SpireMate.vocab.json" not in binary:
-        raise ValueError("Invalid game assembly")
+    if description.get("extra_dlls") != ["SpireMateBeta.dll"] or description["min_game_version"] != "0.111.1":
+        raise ValueError("Expected a dual-branch manifest")
     folder.mkdir(parents=True)
-    shutil.copyfile(artifact, folder / "SpireMate.dll")
+    binaries = []
+    for config, name, game in (("Release", "SpireMate.dll", "v0.111.1"), ("Beta", "SpireMateBeta.dll", "v0.115.0")):
+        artifact = ROOT / f"bin/{config}/net9.0/{name}"
+        binary = artifact.read_bytes()
+        if (b"SpireMateHarness" in binary or b"SpireMate.vocab.json" not in binary
+                or game.encode("utf-16-le") not in binary or name.encode() not in binary
+                or version.encode() not in binary):
+            raise ValueError(f"Invalid game assembly: {name}")
+        binaries.append(binary)
+        shutil.copyfile(artifact, folder / name)
     shutil.copyfile(manifest, folder / "SpireMate.json")
     (folder / "NOTICE.txt").write_text(notice(), "utf-8", newline="\n")
     models = folder / "models"
     models.mkdir()
     for path, fingerprint in checked_models():
-        if fingerprint.encode("utf-16-le") not in binary:
+        if not all(fingerprint.encode("utf-16-le") in dll for dll in binaries):
             raise ValueError(f"{path.name} differs from the compiled model. Rebuild the mod.")
         shutil.copyfile(path, models / path.name)
     return version

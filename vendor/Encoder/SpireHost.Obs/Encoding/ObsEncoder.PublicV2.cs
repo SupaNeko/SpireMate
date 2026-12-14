@@ -69,6 +69,9 @@ public sealed partial class ObsEncoder
             Permafrost pf => _inCombat && !pf._activatedThisCombat,
             VenerableTeaSet vts => vts.GainEnergyInNextCombat,
             FakeVenerableTeaSet fvts => fvts.GainEnergyInNextCombat,
+#if STS2_BETA
+            ConductorsBaton cb => _inCombat && cb.Owner != null && !cb._triggeredCompletions.Contains(MegaCrit.Sts2.Core.Commands.MelodyCmd.Walk(cb.Owner, null).Resets),
+#endif
             LavaLamp ll => Options.Calc4Truth && _inCombat && !ll.TookDamageThisCombat,
             MusicBox mb => Options.Calc4Truth && _inCombat && !mb._wasUsedThisTurn,
             CentennialPuzzle cp => Options.Calc4Truth && _inCombat && !cp.UsedThisCombat,
@@ -90,7 +93,11 @@ public sealed partial class ObsEncoder
     /// </summary>
     private static bool ReturnsToHandNextTurn(CardModel card)
     {
+#if STS2_BETA
+        if (card is not (Bolas or Bounce or ThrummingHatchet))
+#else
         if (card is not (Bolas or ThrummingHatchet))
+#endif
         {
             return false;
         }
@@ -769,6 +776,26 @@ public sealed partial class ObsEncoder
                     endTurnAoe += Math.Max(0, sf.DynamicVars.Damage.IntValue);
                 }
             }
+#if STS2_BETA
+            else if (rel is ObsidianVice ov)
+            {
+                if (playerSide && handCount > 0)
+                {
+                    int dmg = Math.Max(0, ov.DynamicVars.Damage.IntValue) * handCount;
+                    if (dmg > 0)
+                    {
+                        if (nHittable == 1)
+                        {
+                            endTurnAoe += dmg;
+                        }
+                        else if (nHittable > 1)
+                        {
+                            hasRandomEndTurn = true;
+                        }
+                    }
+                }
+            }
+#endif
             else if (rel is ParryingShield ps)
             {
                 if (playerSide && blockForParry >= ps.DynamicVars.Block.IntValue)
@@ -815,6 +842,15 @@ public sealed partial class ObsEncoder
                     nextTurnAoe += rb.Amount;
                 }
             }
+#if STS2_BETA
+            else if (pw is GodByrdPower gb)
+            {
+                if (gb.Amount > 0)
+                {
+                    nextTurnAoe += gb.Amount;
+                }
+            }
+#endif
         }
 
         int allyCount = _cs._allies.Count;
@@ -836,6 +872,19 @@ public sealed partial class ObsEncoder
             int stuckArrows = 0;
             int ei = r - allyCount;
             Creature? enemy = ei >= 0 && ei < enemies.Count ? enemies[ei] : null;
+#if STS2_BETA
+            if (enemy != null)
+            {
+                IReadOnlyList<PowerModel> epowers = enemy.Powers;
+                for (int pi = 0; pi < epowers.Count; pi++)
+                {
+                    if (epowers[pi] is ImpaledPower imp && ReferenceEquals(imp.Applier, player.Creature))
+                    {
+                        stuckArrows += imp.Arrows.Count;
+                    }
+                }
+            }
+#endif
 
             int flags = 0;
             bool canPassiveKill = !Options.Calc4Truth
@@ -1039,6 +1088,68 @@ public sealed partial class ObsEncoder
             }
         }
 
+#if STS2_BETA
+        // 2. Active Shop parent (MerchantRoom shelf + prices while in CardSelect / Confirm card removal)
+        if (_run.CurrentRoom is MerchantRoom && _ctx.RunManager?.MerchantSynchronizer is { } ms)
+        {
+            MerchantInventory? inv = ms.GetInventoryFor(player);
+            if (inv != null)
+            {
+                List<MerchantEntry> entries = inv.AllEntries;
+                int parentKind = (int)DecisionKind.Shop;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    MerchantEntry e = entries[i];
+                    if (!e.IsStocked)
+                    {
+                        continue;
+                    }
+                    int slotPos = Math.Clamp(i, 0, 63);
+                    int price = Math.Max(0, e.Cost);
+                    int baseFlags = PubParentMenuFlag.Pending | (e.EnoughGold ? PubParentMenuFlag.Affordable : 0);
+                    switch (e)
+                    {
+                        case MerchantCardEntry ce when ce.CreationResult != null:
+                        {
+                            int vid = _v.Model("card", ce.CreationResult.Card);
+                            if (vid > VocabSet.PadId)
+                            {
+                                int fl = baseFlags | (ce.IsOnSale ? PubParentMenuFlag.OnSale : 0) | PubParentMenuFlag.Enabled;
+                                _w.AddPubParentMenu(parentKind, PubParentItemKind.ShopCard, PubParentVocabCat.Card, vid,
+                                    price, Math.Max(0, ce.CreationResult.Card.CurrentUpgradeLevel), fl, slotPos);
+                            }
+                            break;
+                        }
+                        case MerchantRelicEntry re when re.Model != null:
+                        {
+                            int vid = _v.Model("relic", re.Model);
+                            if (vid > VocabSet.PadId)
+                            {
+                                _w.AddPubParentMenu(parentKind, PubParentItemKind.ShopRelic, PubParentVocabCat.Relic, vid,
+                                    price, -1, baseFlags | PubParentMenuFlag.Enabled, slotPos);
+                            }
+                            break;
+                        }
+                        case MerchantPotionEntry pe when pe.Model != null:
+                        {
+                            int vid = _v.Model("potion", pe.Model);
+                            if (vid > VocabSet.PadId)
+                            {
+                                int fl = baseFlags | (player.HasOpenPotionSlots ? PubParentMenuFlag.Enabled : 0);
+                                _w.AddPubParentMenu(parentKind, PubParentItemKind.ShopPotion, PubParentVocabCat.Potion, vid,
+                                    price, -1, fl, slotPos);
+                            }
+                            break;
+                        }
+                        case MerchantCardRemovalEntry:
+                            _w.AddPubParentMenu(parentKind, PubParentItemKind.ShopRemoval, PubParentVocabCat.None, 0,
+                                price, -1, baseFlags | PubParentMenuFlag.Enabled, slotPos);
+                            break;
+                    }
+                }
+            }
+        }
+#endif
 
         // 3. Active Rest site parent (remaining RestSiteOptions while in Smith CardSelect / Dream Catcher CardReward)
         if (_run.CurrentRoom is RestSiteRoom && _ctx.RunManager?.RestSiteSynchronizer is { } rs)

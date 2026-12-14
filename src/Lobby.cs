@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
@@ -16,24 +15,22 @@ using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Platform;
 using MegaCrit.Sts2.Core.Saves;
 using MegaCrit.Sts2.Core.Saves.Runs;
-using MegaCrit.Sts2.Core.TestSupport;
+using MegaCrit.Sts2.Core.Multiplayer.Transport.ENet;
+using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireMate;
 
-// Local co-op uses the game's host logic, with no listening socket, invite or second account.
-internal sealed class CouchHost(NetHostGameService service) : AbstractTestNetHost(service)
+// The loader inspects both assemblies on beta. AbstractTestNetHost has incompatible
+// abstract DisconnectClient signatures across branches. The game's concrete
+// ENetHost supplies that slot on both. Its constructor only records the handler.
+// Never call StartHost: no ENetConnection, port, peer, invite or second account.
+internal sealed class CouchHost(NetHostGameService service) : ENetHost(service)
 {
-    private bool connected;
+    private bool connected = true;
     internal static ulong? LocalId { get; private set; }
     public override ulong NetId { get; } = PlatformUtil.GetLocalPlayerId(PlatformUtil.PrimaryPlatform);
     public override bool IsConnected => connected;
     public override IEnumerable<ulong> ConnectedPeerIds => Array.Empty<ulong>();
-    public override Task<NetErrorInfo?> StartHost(int maxClients)
-    {
-        connected = true;
-        LocalId = NetId;
-        return Task.FromResult<NetErrorInfo?>(null);
-    }
     public override void StopHost(NetError reason, bool now = false)
     {
         connected = false;
@@ -41,7 +38,6 @@ internal sealed class CouchHost(NetHostGameService service) : AbstractTestNetHos
     }
     public override void Update() { }
     public override void SetHostIsClosed(bool isClosed) { }
-    public override void DisconnectClient(ulong peerId, NetError reason, bool now = false) { }
     public override void SendMessageToClient(ulong peerId, byte[] bytes, int length, NetTransferMode mode, int channel = 0) { }
     public override void SendMessageToAll(byte[] bytes, int length, NetTransferMode mode, int channel = 0) { }
     public override string? GetRawLobbyIdentifier() => null;
@@ -49,13 +45,21 @@ internal sealed class CouchHost(NetHostGameService service) : AbstractTestNetHos
     public static NetHostGameService Open()
     {
         var host = new NetHostGameService(PeerVersionInfo.LocalDefault());
-        host.StartTestHost(new CouchHost(host), 4).GetAwaiter().GetResult();
+        host._netHost = new CouchHost(host);
+        host.Platform = PlatformType.None;
+        LocalId = host.NetId;
         return host;
     }
 }
 
 internal static class Lobby
 {
+    [HarmonyPatch(typeof(ENetHost), nameof(ENetHost.DisconnectClient))]
+    private static class OfflineDisconnect
+    {
+        static bool Prefix(ENetHost __instance) => __instance is not CouchHost;
+    }
+
     // The vanilla lobby iterates over game seats for some unicast notifications (e.g.
     // a later human join). The virtual seat has no Steam/ENet connection to receive them.
     [HarmonyPatch(typeof(MegaCrit.Sts2.Core.Multiplayer.Transport.ENet.ENetHost), "SendMessageToClient")]
@@ -91,12 +95,22 @@ internal static class Lobby
     internal const int Capacity = 3;
     internal static bool IsBot(ulong id) => id >= BotId && id < BotId + Capacity;
     internal static bool HasBot(StartRunLobby lobby) => lobby.Players.Any(p => IsBot(p.id));
-    internal static bool CanEdit(StartRunLobby lobby) => lobby.NetService is NetHostGameService { IsConnected: true } &&
+    internal static bool CanEdit(StartRunLobby lobby) => lobby.GameMode == GameMode.Standard &&
+        lobby.NetService is NetHostGameService { IsConnected: true } &&
         !lobby._isBeginningRun && !lobby.LocalPlayer.isReady;
+
+    internal static bool Supports(CharacterModel character) => character.Id.Entry switch
+    {
+        "IRONCLAD" or "SILENT" or "REGENT" or "NECROBINDER" or "DEFECT" => true,
+#if STS2_BETA
+        "FOOL" => true,
+#endif
+        _ => false
+    };
 
     internal static void Add(StartRunLobby lobby, CharacterModel character)
     {
-        if (!CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
+        if (!Supports(character) || !CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
             lobby.Players.Count >= lobby._maxPlayers) return;
         var id = Enumerable.Range(0, Capacity).Select(i => BotId + (ulong)i)
             .FirstOrDefault(x => !lobby.Players.Any(p => p.id == x));
@@ -115,11 +129,11 @@ internal static class Lobby
 
     internal static void Change(StartRunLobby lobby, CharacterModel character, ulong id = BotId)
     {
-        if (!CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
+        if (!Supports(character) || !CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
             !IsBot(id) || !lobby.Players.Any(p => p.id == id)) return;
         var changed = new LobbyPlayerChangedCharacterMessage { character = character };
         host.BroadcastMessage(changed, id, changed.Mode.ToChannelId(), id);
-        lobby.ChangeCharacter(id, character);
+        lobby.HandleLobbyPlayerChangedCharacterMessage(changed, id);
         Entry.Info("Changed teammate to " + character.Id.Entry);
     }
 

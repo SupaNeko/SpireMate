@@ -28,7 +28,33 @@ public sealed partial class ObsEncoder
     //  SEATS 23-31: public combat history of the current turn / combat
     // =====================================================================================================
 
+#if STS2_BETA
+    /// <summary>MelodyCmd.Walk(player, null).Held (Wah/Cho/Ki), shown as symbols by NFoolCombatUi.</summary>
+    private static int MelodyBits(Player p)
+    {
+        if (p.Character.Id.Entry != "FOOL")
+        {
+            return 0; // only the Fool's combat UI shows the melody; the history query is pointless for others
+        }
+        IReadOnlySet<CardTag> held = MelodyCmd.Walk(p, null).Held;
+        int bits = 0;
+        if (held.Contains(CardTag.Wah))
+        {
+            bits |= 1;
+        }
+        if (held.Contains(CardTag.Cho))
+        {
+            bits |= 2;
+        }
+        if (held.Contains(CardTag.Ki))
+        {
+            bits |= 4;
+        }
+        return bits;
+    }
+#else
     private static int MelodyBits(Player p) => 0; // No Fool in 0.111.1
+#endif
 
     /// <summary>
     /// Public-history counters (schema 5.1 cols 24-31), with the game's own "this turn" predicate

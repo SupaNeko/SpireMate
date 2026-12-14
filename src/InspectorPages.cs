@@ -61,12 +61,13 @@ internal sealed partial class Inspector
         };
     }
 
-    private void Overview(Player p)
+    private void Overview(Player p, string resources)
     {
         if (CombatManager.Instance.IsInProgress && p.PlayerCombatState is { } pcs)
         {
             Section(T($"第 {pcs.TurnNumber} 回合   ·   能量 {pcs.Energy}   ·   格挡 {p.Creature.Block}",
                 $"Turn {pcs.TurnNumber}   ·   Energy {pcs.Energy}   ·   Block {p.Creature.Block}"));
+            if (resources.Length != 0) Paragraph(body, resources, Ui.Teal);
             if (p.Creature.IsDead) Paragraph(body, T("本场战斗已倒下", "Down for this battle"), Ui.Ember);
             else if (pcs.Hand.Cards.Count > 0)
                 Paragraph(body, T("手牌   ", "Hand   ") + string.Join("  /  ", pcs.Hand.Cards.Select(c => Title(c))), Ui.Muted);

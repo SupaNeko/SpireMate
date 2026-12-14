@@ -62,6 +62,13 @@ internal static class ViewerProbe
         }
         if (!box.IsVisibleInTree()) return;
         var content = (Control)root.FindChild("InspectorContent", true, false);
+        if (CommandLineHelper.GetValue("scenario") == "fool")
+        {
+            var resources = content.FindChildren("*", "Label", true, false).OfType<Label>()
+                .FirstOrDefault(l => l.Text.Contains("可用箭矢") && l.Text.Contains("旋律"));
+            if (resources != null) Entry.Info("LAB Fool status " + resources.Text);
+            return;
+        }
         var count = RunManager.Instance.DebugOnlyGetState()!.Players.Count(p => Lobby.IsBot(p.NetId));
         int current = (stage - 1) % 4;
         if (seen.Add(current))

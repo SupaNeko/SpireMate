@@ -2,10 +2,11 @@
   "id": "SpireMate",
   "name": "SpireMate · 尖塔搭子",
   "author": "SupaNeko",
-  "description": "本地或在线标准多人模式，房主可添加 1–3 名 AI。内置五职业离线模型，F8 查看搭子与决策记录。启用后可选全部五个职业及进阶 0–10。\nLocal and online co-op AI with bundled offline models. F8 shows each teammate and their decisions. Enables all five characters and Ascension 0–10.",
-  "version": "0.2.0",
+  "description": "标准多人模式下，房主可添加 1–3 名离线 AI，按 F8 查看决策。正式版 v0.111.1 支持五职业，测试版 v0.115.0 另可选愚者。开放对应职业和进阶 0–10。\nAdd 1–3 offline AI teammates in standard co-op. F8 shows their decisions. Unlocks five characters on v0.111.1, plus the Fool on v0.115.0, and Ascension 0–10.",
+  "version": "0.3.0",
   "has_pck": false,
   "has_dll": true,
+  "extra_dlls": ["SpireMateBeta.dll"],
   "dependencies": [],
   "affects_gameplay": true,
   "min_game_version": "0.111.1"

@@ -1,4 +1,4 @@
-"""Verify exactly five standalone, data-only actor files before packaging."""
+"""Verify standalone, data-only actor files before packaging."""
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +9,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engine"
 NEURAL = ROOT / ".work/neural"
-ROLES = {"IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER"}
+ROLES = {"IRONCLAD", "SILENT", "DEFECT", "REGENT", "NECROBINDER", "FOOL"}
 
 
 def digest(path: Path) -> str:
@@ -27,7 +27,7 @@ def sources() -> dict[str, tuple[str, str]]:
             raise ValueError(f"Invalid model entry: {name}")
         files[role] = (name, expected)
     if set(files) != ROLES:
-        raise ValueError("Expected all five character models")
+        raise ValueError(f"Expected exactly these models: {sorted(ROLES)}")
     return files
 
 
