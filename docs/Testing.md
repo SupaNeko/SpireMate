@@ -1,5 +1,48 @@
 # 尖塔搭子验证记录
 
+## v0.5.0 智能配合
+
+使用同一份 Windows x64 安装包检查正式版 v0.111.1（cc1f9462）和测试版 v0.115.0（5b7e59a8）。独立测试驱动在无窗口游戏副本内操作模拟真人，使用临时存档、静音和本机 ENet 回环，关闭 Steam。AI 调用打包的 SpireNet，驱动只观察它的决策和动作。最终验证清单共通过 30 个场景，17 次本地和 13 次模拟联机共启动 44 个游戏进程。没有通过异地 Steam 邀请、真实断网或高延迟验证。
+
+| 场景 | 核对结果 |
+| --- | --- |
+| 已生效的增伤 | 本地挂易伤或夹击后，模型在真人未结束时开始决策。测试版双端、正式版三端均由客机先施加易伤再施加夹击，AI 等到夹击生效才开始决策，各端都看到了 F8 等待状态。 |
+| 没打出增伤 | 两名模拟真人和两名智能搭子中，唯一持有夹击的真人结束后，两名搭子开始出牌。另一名真人仍在行动。 |
+| 真人撤销 | 真人第一次结束后 AI 出了一张牌，真人撤销后 AI 再次等待。第二次等待期间无模型调用和主动动作，夹击生效后才恢复。 |
+| 多个 AI | 三名智能搭子持有痛击、击倒、击倒。两名有击倒的依席位顺序先后决策，随后轮到有痛击的搭子。测试版还完成了智能、后打、先打同场，含愚者真人和愚者 AI。 |
+| 必须回答的选择 | 等待中的愚者完成「指导」要求的选牌，之后继续等待真人。后打模式另测真人撤销和强制选牌。 |
+| 送牌和能量 | 真人送牌、真人送能量、后打 AI 向已结束的智能 AI 送能量，均有原生撤销及后续决策。真人送牌后马上结束时，AI 没有尝试重开已关闭的回合。 |
+| 单独追加增伤 | 正式版双端第 6 层第 4 回合，故障机器人剩 2 点能量及 4 张手牌时主动结束。房主只使用易伤药水，AI 撤销一次、打出打击并再次结束。双方续到第 7 层，共 54 条一致记录。 |
+| 续局和席位 | 测试版智能与后打混合局的 33 条记录完整续至 68 条。正式版与测试版 v0.4.0 旧档保留设置。正式版 v0.3.0 旧档默认先打，原 32 条记录完整续至 55 条。移除再添加的同一席位恢复先打。 |
+| 模型输入 | 固定同一种子、无增伤牌的牌组及模拟真人出手顺序，仅切换先打与智能。两个游戏构建各 13 次决策的输入逐字节相同，比较时只排除编码用时。两种模式在各自构建中日志一致。 |
+
+离线战斗检查分别通过 257 项和 258 项。两套用例大部分相同，测试版额外检查游戏禁止撤销。另有 70 项投票检查通过。覆盖不同真人手牌和相同公开牌组、费用不足、无效目标、同名牌和重放、增伤来源、优先级、离线或倒下的真人、额外回合、撤销失败和模型选择非增伤目标等。智能规则不会改变输入候选的顺序或排除动作。实战中先后顺序改变时，模型收到的场面及选择也可能改变。
+
+首批纯增伤用例中，模型已耗尽能量或没有剩余攻击，无法验证有可用攻击时的撤销。最终改用自然保留攻击牌的续局。模拟真人使用「生存者」需要选择弃牌，驱动现已处理此单选。无窗口 Godot 仍偶见资源预载、无效任务及渲染资源释放诊断。检查时单独核对模组异常、未识别的选择、推理回退、联机校验和及各端日志。测试结果不代表实际对局胜率。
+
+## v0.4.0 出手顺序
+
+Windows x64 正式版 v0.111.1（cc1f9462）和测试版 v0.115.0（5b7e59a8）使用同一安装包。测试在无窗口副本内进行，使用临时存档、静音和本机 ENet 回环，关闭 Steam。下文中的真人席位由测试驱动模拟。未进行异地 Steam 邀请、真实断网重连或高延迟测试。
+
+本轮在开发构建和最终安装包上共完成 15 次本地、10 次模拟联机，共 36 个游戏进程。下表日志数来自单次样例，不同局的行动数会变化。校验目标为同一局各端一致，检测到模组异常、校验和分歧或错误行动时用例不能通过。
+
+无窗口运行时，Godot 资源预载偶有任务或纹理诊断，退出时报告部分渲染资源未释放。v0.3.0 的同类测试也有这些现象。未发现它们与战斗等待或撤销有关。两次「送牌后立即结束」均正常切入下一回合，送牌至换回合期间没有出现报错。
+
+| 场景 | 已核对的行为 |
+| --- | --- |
+| 本地先后手 | 默认先打可正常战斗。后打搭子等真人结束后才调用战斗决策。真人撤销结束后暂停下一步，再次结束时重新判断。 |
+| 多名 AI | 同队可以一先一后或全部后打。测试版一名真人和三名后打 AI 完成战斗，未互相等待。 |
+| 模拟联机 | 正式版三名真人与一名后打 AI 的三个进程均能看到 F8 等待进度，17 条日志一致。正式版双后打与测试版混合先后手的四人队分别有 34、33 条一致记录。 |
+| 恢复 v0.4.0 的四人局 | 保留每名 AI 的名字、顺序及之前的每一条记录，正式版与测试版分别续到 74、70 条。 |
+| 升级 v0.3.0 旧档 | 使用不含顺序字段的两个版本的双端旧档，从第 6 层续到第 7 层。旧 AI 默认先打。正式版 32 条旧记录全部保留，共 55 条。测试版保留 30 条，共 50 条。 |
+| 赠牌及能量 | 两个版本中，真人在 AI 结束后用「刀刃交响曲」或「相信着你」，AI 成功撤销并重新判断。正式版还验证了后打故障机器人给已结束的铁甲战士 AI 能量，后者恢复行动。 |
+| 撤销窗口关闭 | 真人送牌后立即结束，AI 不强制重开，无撤销异常或虚假撤销记录，正常进入下一回合。 |
+
+先后手测试在模型调用和动作提交处分别记录未结束的真人数，检查后打 AI 每次主动行动时此数均为零。正式版故障机器人和测试版愚者均能在真人尚未结束时完成「指导」触发的必要选牌，等真人结束后才开始主动出牌。赠牌用例调整模拟真人牌组，AI 互助用例调整提供能量的 AI 的起始牌组，保留模型对出牌和目标的选择。结果不能推算实战出牌偏好或胜率。
+
+- 正式版 112 项、测试版 113 项离线回合检查通过。两者大量重合，测试版额外检查游戏禁止撤销的情况。覆盖撤销被取消、被拒绝、请求异常、无新机会、状态过期、临时断线、额外回合与多个 AI。另有 70 项投票检查通过。
+- 压缩包和工坊目录的 10 个文件逐个校验一致，六个模型与 v0.3.0 的文件哈希相同。没有用测试驱动替代正式模组，也没有打包测试驱动。
+
 ## v0.3.0 通用包
 
 在 Windows x64 上用同一份发行文件启动两个版本的游戏。每个进程使用独立临时存档、无窗口渲染和静音输出。测试驱动模拟真人，联机走本机 ENet 回环，Steam 已关闭。校验器检查加载的模组版本和程序集、房主对 AI 的控制权、角色和物品快照、日志摘要与存档。未验证真实 Steam 异地邀请、网络中断或高延迟重连。
@@ -50,17 +93,18 @@
 
 ## 离线检查
 
-在仓库根目录执行。前两项只需要 .NET 9 SDK。安装包检查在按 [README](../README.md) 完成 `-Package` 构建后运行。
+在仓库根目录执行。前三项只需要 .NET 9 SDK。安装包检查在按 [README](../README.md) 完成 `-Package` 构建后运行。
 
 ```powershell
 dotnet run --project tests/Combat/TurnChecks.csproj -c Release
+dotnet run --project tests/Combat/TurnChecks.csproj -c Release -p:Beta=true
 dotnet run --project tests/Voting/VoteChecks.csproj -c Release
 python tests/smoke.py
 ```
 
 ## 隔离集成测试
 
-先按[构建说明](../README.md)准备两个完整游戏副本，生成模型和发布包，再编译单独的测试驱动。两个版本分别使用 `.work/second` 和 `.work/lab`，请预留磁盘空间。以下命令运行的是 v0.3.0 测试，测试游戏默认无窗口且禁用 Steam。模拟联网场景使用同一个回环端口，应依次运行。
+先按[构建说明](../README.md)准备两个完整游戏副本，生成模型和发布包，再编译单独的测试驱动。两个版本分别使用 `.work/second` 和 `.work/lab`，请预留磁盘空间。以下命令使用当前工作区的安装包和驱动，测试游戏默认无窗口且禁用 Steam。模拟联网场景使用同一个回环端口，应依次运行。
 
 ```powershell
 $stable = 'D:\Sts2Builds\v0.111.1'
@@ -78,9 +122,69 @@ $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
 .\tests\Run-Lab.ps1 @betaArgs -Scenario rolls -Bot FOOL -Human NECROBINDER -Mates 3 -Seed MATEROLL -Floors 4
 ```
 
+### 复测战斗配合
+
+沿用上面的 PowerShell 变量。先构建安装包和驱动。以下用例会分别新建临时存档。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Scenario timing -Timing after -Human IRONCLAD -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -WithClient -TwoGuests -Scenario timing -Timing after -Human IRONCLAD -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -WithClient -Scenario timing -Timing after -Mates 2 -Human IRONCLAD -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -WithClient -Scenario timing -Timing mixed -Mates 2 -Human IRONCLAD -Bot FOOL -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario timing -Timing after -Mates 3 -Human IRONCLAD -Bot FOOL -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario tutor -Timing after -Human IRONCLAD -Bot FOOL -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario gift -Human DEFECT -Bot IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario energy -Human DEFECT -Bot IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario closing -Human DEFECT -Bot IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario relay -Timing mixed -Mates 2 -Human IRONCLAD -Bot DEFECT -Floors 2
+~~~
+
+测试驱动的 `-Timing now` 代表默认先打，`after` 表示全员后打，`mixed` 表示第一名 AI 后打，其余先打。`smart` 表示全员智能，`varied` 依次为智能、后打、先打，`lateSmart` 表示第一名后打、其余智能。续局时指定与原局相同的 `-Timing` 作为预期值，测试不会替存档重设顺序。可用上面测试版四人联机的编号运行 `.\tests\Run-Lab.ps1 @betaArgs -Mode load -WithClient -ResumeProfile <编号> -Mates 2 -Timing mixed -Floors 3`。
+
 `-FromPackage` 将待发布的 10 个文件复制到测试副本。启动游戏时 PATH 只保留 Windows 系统目录。结束后，开发机使用 Python 校验结果。`-ExpectFallback` 检查缺失模型时的回退策略。
 
 `-Mode load -WithClient -ResumeProfile <前一次联机测试编号> -Floors 7` 可从第 6 层的双端存档续局。使用相同的游戏版本和 AI 数量，目标楼层应高于上次。`-Scenario journey -Seconds 960` 可做三幕流程测试，耗时取决于硬件。
+
+### 复测智能配合
+
+使用前面的 `$publicArgs` 和 `$betaArgs`。固定场景通过手工设置测试牌组提供可比较的开局。模拟真人在需要时采用正常的出牌、撤销和结束动作。游戏驱动与正常模组分开构建，发布包不包含驱动。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Scenario boost -Timing smart -Human IRONCLAD -Bot IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario vuln -Timing smart -Human IRONCLAD -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario priority -Timing smart -Human IRONCLAD -Bot SILENT -Mates 3 -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -WithClient -Scenario retake -Timing smart -Bot IRONCLAD -Human IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -WithClient -TwoGuests -Scenario combo -Timing smart -Bot SILENT -Human DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -WithClient -Scenario combo -Timing smart -Bot FOOL -Human IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -WithClient -Scenario miss -Timing smart -Bot DEFECT -Mates 2 -Human IRONCLAD -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario tutor -Timing smart -Human IRONCLAD -Bot FOOL -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario relay -Timing lateSmart -Mates 2 -Bot DEFECT -Human SILENT -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Timing varied -Mates 3 -Bot FOOL -Human FOOL -Floors 3
+~~~
+
+单独复测结束回合后追加增伤时，请按顺序运行下面两条测试。第二条使用刚生成的第 6 层存档，测试驱动在加载的模拟房主身上放入一瓶易伤药水。撤销的前提是模型主动留下可用的攻击，换角色、种子或游戏版本可能无法触发。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -WithClient -Scenario rooms -Timing smart -Mates 1 -Bot DEFECT -Floors 6
+$id = (Get-Content -LiteralPath .work/current -Raw).Trim()
+.\tests\Run-Lab.ps1 @publicArgs -Mode load -WithClient -ResumeProfile $id -Scenario lateboost -Timing smart -Mates 1 -Floors 7
+~~~
+
+以下命令对比同一场面的模型输入。模拟真人在每回合等 AI 结束后才行动，避免真人抢先出牌使场面改变。可将 `@publicArgs` 替换为 `@betaArgs` 检查另一构建。
+
+~~~powershell
+$pair = Join-Path $PWD ('.work/timing-' + [guid]::NewGuid())
+$previous = $env:SPIREMATE_FRAME_DIR
+try {
+    foreach ($mode in 'now', 'smart') {
+        $env:SPIREMATE_FRAME_DIR = Join-Path $pair $mode
+        .\tests\Run-Lab.ps1 @publicArgs -Scenario plain -Timing $mode -Human DEFECT -Bot IRONCLAD -Floors 2
+    }
+    python tests/compare_timing.py "$pair/now" "$pair/smart"
+} finally {
+    $env:SPIREMATE_FRAME_DIR = $previous
+}
+~~~
 
 ## 数值对照
 

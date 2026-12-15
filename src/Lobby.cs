@@ -142,6 +142,7 @@ internal static class Lobby
         if (!CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
             !IsBot(id) || !lobby.Players.Any(p => p.id == id)) return;
         if (host.NetHost is CouchHost && lobby.Players.Count <= 2) return;
+        Journal.SetTiming(lobby, id, CombatTiming.Immediate);
         var left = new PlayerLeftMessage { playerId = id };
         host.SendMessage(left);
         lobby.HandlePlayerLeftMessage(left, host.NetId);

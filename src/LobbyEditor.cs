@@ -110,6 +110,25 @@ internal static partial class LobbyUI
                     if ((ulong)index >= (ulong)roles.Length || screen.Lobby != lobby) return;
                     Lobby.Change(lobby, roles[index], id);
                 };
+                var timing = new OptionButton
+                {
+                    Name = "MateTiming" + number, CustomMinimumSize = new(168, 42), Disabled = locked,
+                    TooltipText = L("AI 先打 · 与真人同时行动。\nAI 后打 · 等所有真人结束回合。\n智能配合 · 自己能辅助时优先行动。真人牌组有增伤牌时，等增伤生效或相关真人结束回合。\n只调整行动时机，出什么牌由 AI 决定。",
+                        "Act now · Play alongside humans.\nAfter humans · Wait for all active humans to end their turn.\nSmart · Give playable support priority. Wait for a damage boost in a human deck or for that human to finish.\nThe AI still picks every action.")
+                }.Into(row);
+                Ui.Style(timing, size: 18);
+                timing.GetPopup().AddThemeFontOverride("font", Ui.Font);
+                timing.GetPopup().AddThemeFontSizeOverride("font_size", 18);
+                timing.AddItem(L("AI 先打", "Act now"));
+                timing.AddItem(L("AI 后打", "After humans"));
+                timing.AddItem(L("智能配合", "Smart"));
+                timing.Select((int)Journal.TimingFor(id));
+                timing.ItemSelected += index =>
+                {
+                    if (screen.Lobby != lobby) return;
+                    if (index is 0 or 1 or 2) Journal.SetTiming(lobby, id, (CombatTiming)index);
+                    timing.Select((int)Journal.TimingFor(id));
+                };
                 var remove = Ui.Button(L("移除", "Remove"), () =>
                 {
                     if (screen.Lobby != lobby) return;

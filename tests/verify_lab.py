@@ -86,6 +86,113 @@ def verify_chests(args, host, logs, entries):
         print(f"Proactive rolls: {len(results)}, wins={host.count('type=FoughtOver')}, consolation={host.count('type=ConsolationPrize')}")
 
 
+def verify_smart(args, host, logs, seats):
+    if args.scenario not in {"boost", "vuln", "combo", "miss", "plain", "priority", "retake"}:
+        return
+    decisions = re.findall(r"LAB smart (\d+) (\w+) donorEnded=(\w+) pending=(\d+) flank=(\w+) vuln=(\w+)", host)
+    require(decisions and decisions[0][1] == "policy", "No first-turn AI decision")
+    if args.scenario == "retake":
+        cut = match(r"LAB human resumed", host).end()
+        boost = match(r"LAB human boost FLANKING", host).start()
+        require(cut < boost and "LAB smart " not in host[cut:boost], "Voluntary decision while waiting after a human undo")
+        match(r"LAB smart \d+ PlayCardAction donorEnded=True", host[:cut])
+        match(r"LAB smart \d+ PlayCardAction donorEnded=False .*flank=True", host[boost:])
+        for log in logs.values():
+            require(len(re.findall(r"LAB timing status 智能配合 +· +等待真人增伤", log)) >= 2,
+                    "Smart wait not visible after human undo")
+        return
+    if args.scenario == "priority":
+        require(int(decisions[0][0]) == seats[1] and decisions[0][3] != "0",
+                "The strongest ready provider should lead, breaking ties in seat order")
+        require({int(row[0]) for row in decisions} == set(seats), "A provider remained blocked")
+    if args.scenario in {"boost", "vuln", "combo", "miss"}:
+        for role, log in logs.items():
+            match(r"LAB timing status 智能配合 +· +等待真人增伤", log)
+        if args.scenario == "miss":
+            require(all(row[2] == "True" for row in decisions), "Early action before donor ended without a boost")
+        elif args.scenario == "vuln":
+            require(decisions[0][5] == "True", "Did not wait for Vulnerable")
+        else:
+            require(decisions[0][4] == "True", "Did not wait for Flanking")
+        if args.scenario == "combo":
+            require(decisions[0][5] == "True", "Weaker boost missing in combo fixture")
+            match(r"LAB human boost BEAM_CELL", next(log for log in logs.values() if "LAB human boost" in log))
+    if args.scenario != "priority":
+        for seat in seats:
+            rows = [r for r in decisions if int(r[0]) == seat]
+            require(rows and rows[0][1] == "policy", f"Missing model decision for {seat}")
+            first_play = next((r for r in rows if r[1] == "PlayCardAction"), None)
+            require(first_play, f"No first-turn card played by {seat}")
+            if args.scenario == "miss":
+                require(int(first_play[3]) == args.humans - 1, "Waited for a human with no relevant card")
+            else:
+                require(first_play[2] == "False", "Waited for donor to end unnecessarily")
+    print(f"Smart timing checked {len(decisions)} first-turn decisions/submissions, first={decisions[0]}")
+
+
+def verify_timing(args, host, logs, journal):
+    seats = sorted(int(i) for i in re.findall(r"Controlling \w+ AI=(\d+)\b", host))
+    require(len(set(seats)) == args.mates, "Missing controlled AI")
+    expected = set({"after": seats, "mixed": seats[:1], "lateSmart": seats[:1], "varied": seats[1:2]}.get(args.timing, []))
+    smart = set({"smart": seats, "lateSmart": seats[1:], "varied": seats[:1]}.get(args.timing, []))
+    require(set(journal.get("AfterHumans", [])) == expected, "Timing missing from sidecar")
+    require(set(journal.get("Smart", [])) == smart, "Smart timing missing from sidecar")
+    require(all(n["Kind"] in (2, 3) for n in journal["Records"]), "Transient status leaked into journal")
+    require("skipping smart timing" not in host, "Timing failed to read combat state")
+    for role, log in logs.items():
+        for seat in seats:
+            mode = "AfterHumans" if seat in expected else "Smart" if seat in smart else "Immediate"
+            match(rf"LAB timing {seat} mode={mode}\b", log)
+        if args.scenario == "timing":
+            match(r"LAB timing status AI 后打 +· +等待真人结束回合", log)
+    verify_smart(args, host, logs, seats)
+    if args.scenario == "lateboost":
+        potion = match(r"LAB late potion energy=\d+ hand=\d+", host)
+        resumed = match(r"Turn 4 resumed player=\d+: 攻击获得增伤", host)
+        require(potion.start() < resumed.start() and host.count("Turn 4 resumed") == 1, "Unstable damage recheck")
+        match(r"LAB smart \d+ policy donorEnded=False .*vuln=True", host[resumed.end():])
+        require(any("撤销结束回合" in n["Text"] and "攻击获得增伤" in n["Text"] for n in journal["Records"]),
+                "No damage recheck in journal")
+    if args.scenario in {"gift", "energy"}:
+        match(r"LAB gift \w+ recipientEnded=True", host)
+        match(r"Turn 1 resumed player=\d+", host)
+        require(any("撤销结束回合" in note["Text"] for note in journal["Records"]), "Missing successful undo note")
+    if args.scenario == "closing":
+        match(r"LAB gift BLADE_SYMPHONY recipientEnded=True", host)
+        match(r"Turn 2 (play|end)", host)
+        require("Turn 1 resumed" not in host and "UndoEndPlayerTurnAction" not in host, "Reopened a closed turn")
+        require(not any("撤销结束回合" in n["Text"] for n in journal["Records"]), "False undo in combat history")
+    if args.scenario == "tutor":
+        match(r"LAB gift TUTOR recipientEnded=False", host)
+        choice = match(r"Choice \d+ FromCombatPile", host)
+        first = match(r"LAB gate \d+ pending=\d+ policy", host)
+        require(choice.start() < first.start(), "Required choice did not resolve before voluntary play")
+        if args.timing == "smart":
+            wait = match(r"LAB timing status 智能配合 +· +等待真人增伤", host)
+            require(wait.start() < choice.start(), "Smart timing wasn't waiting during mandatory choice")
+        else:
+            require(not re.search(r"LAB gate \d+ pending=[1-3]", host), "Acted while donor pending")
+    if args.scenario == "relay":
+        recipient = seats[1]
+        match(rf"LAB ally energy target={recipient}\b", host)
+        match(rf"Turn 1 resumed player={recipient}\b", host)
+        require(any(n["Id"] == recipient and "撤销结束回合" in n["Text"] for n in journal["Records"]),
+                "AI-to-AI support did not reopen the correct seat")
+    if args.scenario != "timing":
+        return
+    match(r"LAB human resumed", host)
+    actions = re.findall(r"LAB gate (\d+) pending=(\d+) (\w+)", host)
+    for seat in set(seats):
+        rows = [(int(n), action) for i, n, action in actions if int(i) == seat]
+        require(any(a == "PlayCardAction" for _, a in rows), f"Seat {seat} never played")
+        if seat in expected:
+            require(all(n == 0 for n, _ in rows), f"Seat {seat} acted before the last human")
+            require(any(a == "policy" for _, a in rows) or args.fallback, f"No policy calls for {seat}")
+        else:
+            require(any(n > 0 and a == "PlayCardAction" for n, a in rows), f"Early seat {seat} did not act early")
+    print(f"Verified human undo, {len(actions)} decision/submission checks, {len(expected)} late AI")
+
+
 def check(args):
     logs = {p.stem: p.read_text("utf-8", errors="replace") for p in args.logs.glob("*.log")}
     require(len(logs) == args.humans, "Missing game log")
@@ -139,6 +246,8 @@ def check(args):
     sidecar = list((args.logs / "profile-1").glob("**/SpireMate/history/*.json"))
     require(len(sidecar) == 1, "Missing history snapshot")
     journal = json.loads(sidecar[0].read_text("utf-8-sig"))
+    if args.timing:
+        verify_timing(args, host, logs, journal)
     entries = journal["Records"]
     count, checksum, names = next(iter(observed))[1]
     require(len(entries) == int(count) and digest(entries) == checksum, "History incomplete at vanilla checkpoint")
@@ -147,6 +256,16 @@ def check(args):
     if "load" in logs:
         initial = match(r"LAB ready to load \d+ history=(\d+) digest=(\w+)", host)
         require(digest(entries[:int(initial[1])]) == initial[2], "Earlier journal was lost during resume")
+        if args.resume:
+            old = list((args.resume / "profile-1").glob("**/SpireMate/history/*.json"))
+            require(len(old) == 1, "Missing original save history")
+            before = json.loads(old[0].read_text("utf-8-sig"))
+            require(journal["Names"] == before["Names"] and
+                    set(journal.get("AfterHumans", [])) == set(before.get("AfterHumans", [])) and
+                    set(journal.get("Smart", [])) == set(before.get("Smart", [])),
+                    "AI names or timing changed during resume")
+            require(len(before["Records"]) == int(initial[1]) and
+                    entries[:len(before["Records"])] == before["Records"], "Stored journal did not survive load")
     if args.scenario == "removal":
         for text in ("商店  移除卡牌", "选择移除", "移除卡牌  "):
             require(sum(n["Text"].startswith(text) for n in entries) == args.mates, "Missing removal journal entry")
@@ -170,6 +289,8 @@ if __name__ == "__main__":
     parser.add_argument("--fallback", action="store_true")
     parser.add_argument("--human")
     parser.add_argument("--bot")
+    parser.add_argument("--timing", choices=["now", "after", "mixed", "smart", "varied", "lateSmart"])
+    parser.add_argument("--resume", type=Path)
     parser.add_argument("--build")
     parser.add_argument("--baseline", type=Path, help="Optional reference rolls profile directory for early votes")
     check(parser.parse_args())

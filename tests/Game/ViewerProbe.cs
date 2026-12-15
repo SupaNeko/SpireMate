@@ -61,6 +61,11 @@ internal static class ViewerProbe
             return;
         }
         if (!box.IsVisibleInTree()) return;
+        if (CommandLineHelper.GetValue("scenario") is "timing" or "tutor" || SmartProbe.Enabled)
+        {
+            TimingProbe.ReadStatus(root);
+            return;
+        }
         var content = (Control)root.FindChild("InspectorContent", true, false);
         if (CommandLineHelper.GetValue("scenario") == "fool")
         {

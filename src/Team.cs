@@ -30,6 +30,7 @@ internal sealed partial class Team
     private readonly Queue<Action> deferred = new();
     private ulong nextThink;
     private Policy? policy;
+    private readonly CombatTiming timing;
     private readonly VoteMode routeMode = VoteSettings.Local.RouteMode;
     private readonly VoteMode sharedEventMode = VoteSettings.Local.SharedEventMode;
     private static System.Threading.Tasks.Task? generatingMap;
@@ -46,7 +47,11 @@ internal sealed partial class Team
         foreach (var member in active) member.policy?.Dispose();
         active = Array.Empty<Team>();
     }
-    private Team(RunState run, Player bot, NetHostGameService host) => (Run, Bot, Host) = (run, bot, host);
+    private Team(RunState run, Player bot, NetHostGameService host)
+    {
+        (Run, Bot, Host) = (run, bot, host);
+        timing = Journal.TimingFor(bot.NetId);
+    }
 
     private static Team[] Controlled()
     {
@@ -60,7 +65,7 @@ internal sealed partial class Team
             .Select(p => new Team(state, p, host)).ToArray();
         foreach (var team in active)
         {
-            Entry.Info($"Controlling {team.Bot.Character.Id.Entry} AI={team.Bot.NetId} humans={state.Players.Count - active.Length} routes={team.routeMode} sharedEvents={team.sharedEventMode}");
+            Entry.Info($"Controlling {team.Bot.Character.Id.Entry} AI={team.Bot.NetId} humans={state.Players.Count - active.Length} routes={team.routeMode} sharedEvents={team.sharedEventMode} timing={team.timing}");
             team.policy = new Policy(team);
         }
         return active;

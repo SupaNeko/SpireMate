@@ -69,6 +69,7 @@ internal sealed partial class Team
         }
         if (CombatManager.Instance.IsInProgress) { Combat(now); return; }
         endedTurn = null;
+        if (timing == CombatTiming.Smart) Journal.ReportWait(this, SmartWait.None);
         if (Rewards()) return;
         if (now < eventAt || room == null || answers.Count > 0) return;
         if (room is CombatRoom fight)

@@ -15,6 +15,7 @@ using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
@@ -40,7 +41,11 @@ internal static class Lab
         static void Postfix(RunManager __instance, ref RoomType __result)
         {
             var scenario = CommandLineHelper.GetValue("scenario");
-            if (scenario == "delayed") { __result = RoomType.Monster; return; }
+            if (SmartProbe.Enabled || scenario is "delayed" or "timing" or "gift" or "energy" or "closing" or "relay" or "tutor")
+            {
+                __result = RoomType.Monster;
+                return;
+            }
             if (scenario is "rolls" or "empty" or "shortage" or "early") { __result = RoomType.Treasure; return; }
             if (scenario == "removal" && __instance.DebugOnlyGetState()!.ActFloor == 1) { __result = RoomType.Shop; return; }
             if (scenario == "special" && __instance.DebugOnlyGetState()!.ActFloor <= 2)
@@ -314,8 +319,11 @@ internal static class Lab
                     add.EmitSignal(BaseButton.SignalName.Pressed);
                     if (current == 0 && CommandLineHelper.GetValue("scenario") == "ally")
                     {
+                        TimingProbe.Select(Find<OptionButton>("MateTiming1"), CombatTiming.Smart);
                         Find<Button>("RemoveAI1").EmitSignal(BaseButton.SignalName.Pressed);
                         add.EmitSignal(BaseButton.SignalName.Pressed);
+                        if (Find<OptionButton>("MateTiming1").Selected != 0 || Journal.TimingFor(Lobby.BotId) != CombatTiming.Immediate)
+                            throw new Exception("Reused seat inherited timing");
                     }
                     return;
                 }
@@ -326,6 +334,10 @@ internal static class Lab
                     name.Text = TestName(i);
                     name.EmitSignal(LineEdit.SignalName.TextSubmitted, name.Text);
                     var chooser = Find<OptionButton>("MateClass" + (i + 1));
+                    var order = Find<OptionButton>("MateTiming" + (i + 1));
+                    if (order.Selected != 0 || order.Disabled || order.ItemCount != 3)
+                        throw new Exception("Expected editable default timing");
+                    TimingProbe.Select(order, TimingProbe.Mode(id));
                     var model = i == 0 ? selected : ModelDb.AllCharacters.First(c => c.Id.Entry == (i == 1 ? "IRONCLAD" : "DEFECT"));
                     int idx = Enumerable.Range(0, chooser.ItemCount).FirstOrDefault(k => chooser.GetItemText(k) == Caption.Title(model), -1);
                     int expected = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version == "v0.115.0" ? 6 : 5;
@@ -349,6 +361,9 @@ internal static class Lab
             if (lobby.Players.Count(p => Lobby.IsBot(p.id)) != target) throw new Exception("LAB bad number of AI");
             if (lobby.Players.Single(p => p.id == Lobby.BotId).character != selected) return;
             if (Enumerable.Range(0, target).Any(i => Journal.Name(Lobby.BotId + (ulong)i) != TestName(i))) return;
+            if (!guest)
+                for (int i = 0; i < target; i++)
+                    TimingProbe.CheckPicker(select, i);
             Entry.Info("LAB names " + string.Join(",", lobby.Players.Where(p => Lobby.IsBot(p.id)).Select(p => Journal.Name(p.id))));
             ViewerProbe.Snap("lobby");
             if (!guest) game.DebugSeedOverride = CommandLineHelper.GetValue("test-seed") ?? "SPIREMATE";
@@ -378,6 +393,7 @@ internal static class Lab
         }
         if (run.TotalFloor >= limit || (Journey.Enabled && run.CurrentRoom.IsVictoryRoom))
         {
+            TimingProbe.Snapshot(run);
             if (Journey.Enabled)
             {
                 Entry.Info($"LAB VICTORY reached final room after {run.TotalFloor} floors, act={run.CurrentActIndex}");
@@ -395,9 +411,27 @@ internal static class Lab
         if (cm.IsInProgress)
         {
             fighting = run.CurrentRoom;
+            // The scripted human may have to discard for Survivor while the
+            // queue is paused. Let vanilla complete and sync the selection.
+            if (!Lobby.IsBot(me.NetId) && NPlayerHand.Instance is
+                { IsInCardSelection: true, CurrentMode: NPlayerHand.Mode.SimpleSelect } hand &&
+                hand._prefs.MinSelect == 1 && hand._prefs.MaxSelect == 1 &&
+                hand._selectionCompletionSource is { Task.IsCompleted: false } selection)
+            {
+                var holder = hand.ActiveHolders.FirstOrDefault(h => h.CardNode?.Model is { } c &&
+                    c.Owner == me && (hand._currentSelectionFilter?.Invoke(c) ?? true));
+                if (holder == null) return;
+                hand.SelectCardInSimpleMode(holder);
+                if (!selection.Task.IsCompleted) hand.CheckIfSelectionComplete();
+                Entry.Info("LAB completed human hand choice");
+                return;
+            }
             if (pendingGuestAction != null) return;
-            if (CombatReadiness.Engine(cm, rm, out var state) != NotReady.Ready || state == null ||
-                CombatReadiness.Seat(cm, rm, me, true) != NotReady.Ready) return;
+            if (CombatReadiness.Engine(cm, rm, out var state) != NotReady.Ready || state == null) return;
+            if (TimingProbe.HoldOrUndo(me, cm, rm, now)) return;
+            if (CombatReadiness.Seat(cm, rm, me, true) != NotReady.Ready) return;
+            if (TimingProbe.Give(me, cm, rm, state, now)) return;
+            if (SmartProbe.Act(me, rm, state, now)) return;
             var enemy = state.Enemies.FirstOrDefault(e => e.IsHittable);
             var card = me.PlayerCombatState!.Hand.Cards.FirstOrDefault(c => c.CanPlay() && (c.IsValidTarget(enemy) || c.IsValidTarget(null)));
             if (ViewerProbe.Recording) next = now + 840;

@@ -24,7 +24,12 @@ namespace SpireHost.Driver
         public List<Creature> Creatures = new();
         public List<byte> Hittable = new();
         public int AllyCount;
-        public CombatSeatInfo SeatSlot(int seat, Player player) => new() { Seat = seat, Player = player };
+        public List<CombatSeatInfo> Seats { get; } = new();
+        public CombatSeatInfo SeatSlot(int seat, Player player)
+        {
+            while (Seats.Count <= seat) Seats.Add(new());
+            return Seats[seat] = new() { Seat = seat, Player = player };
+        }
     }
     public readonly record struct GameRef(object? Object, int Index)
     {
@@ -75,11 +80,23 @@ namespace SpireMate
         public static void Error(Exception ex) => Errors.Add(ex);
     }
     internal static class Caption { public static string Target(Creature? _) => ""; }
+    internal static class Lobby
+    {
+        public static bool IsBot(ulong id) => Journal.Modes.ContainsKey(id);
+    }
+    internal static class Journal
+    {
+        public static readonly Dictionary<ulong, CombatTiming> Modes = new();
+        public static CombatTiming TimingFor(ulong id) => Modes.GetValueOrDefault(id);
+        public static void ReportWait(Team t, SmartWait reason) => t.Wait = reason;
+    }
     internal sealed class Policy
     {
         public Func<List<LegalAction>, int> Choose = actions => actions.FindIndex(a => a.Verb == Verb.EndTurn);
         public bool Busy;
         public int Calls;
+        public int Invalidations;
+        public void InvalidateCombatDecision() { if (Busy) Invalidations++; }
         public bool TryChoose(Decision d, int turn, ulong now, out int row)
         {
             if (!d.Sealed || d.Actions.Any(a => a.Seat != d.ActingSeat))
@@ -101,15 +118,29 @@ namespace SpireMate
         public List<string> Notes { get; } = new();
         public List<GameAction> Sent { get; } = new();
         public Policy? policy = new();
+        private readonly CombatTiming timing;
+        public SmartWait Wait;
         private ulong nextThink;
         public int Plays => plays;
         public bool FailSubmit { get; set; }
         public int UndoCount => Sent.OfType<UndoEndPlayerTurnAction>().Count();
-        public Team(Team? peer = null)
+        public Team(Team? peer = null, bool after = false, bool smart = false)
         {
+            timing = after ? CombatTiming.AfterHumans : smart ? CombatTiming.Smart : CombatTiming.Immediate;
+            if (peer == null) Journal.Modes.Clear();
             Run = peer?.Run ?? new RunState();
             Manager = peer?.Manager ?? new RunManager();
-            Bot = Run.Players[peer == null ? 1 : 2];
+            int index = Journal.Modes.Count + 1;
+            if (index == Run.Players.Count)
+            {
+                var last = new Player(400);
+                Run.Players.Add(last);
+                Phase.State._allies.Add(last.Creature);
+                Manager.ActionQueueSet._actionQueues.Add(new(last.NetId));
+                Manager.RunLobby.PlayerIds.Add(last.NetId);
+            }
+            Bot = Run.Players[index];
+            Journal.Modes[Bot.NetId] = timing;
             if (peer != null) return;
             CombatManager.Instance = new CombatManager { _turnState = new(new(Run.Players)) };
             foreach (var p in Run.Players) Manager.ActionQueueSet._actionQueues.Add(new(p.NetId));
@@ -142,12 +173,14 @@ namespace SpireMate
             Manager.ActionQueueSet.NextActionId++;
             Manager.ActionQueueSet.IsEmpty = false;
         }
-        public void Resolve(bool canceled = false)
+        public void Resolve(bool canceled = false, bool ignored = false, bool faulted = false)
         {
             var action = Sent.Last();
             if (action.Done.Task.IsCompleted) throw new Exception("No pending action");
             Manager.ActionQueueSet.IsEmpty = true;
             if (canceled) { action.Done.SetCanceled(); return; }
+            if (ignored) { action.Done.SetResult(); return; }
+            if (faulted) { action.Done.SetException(new IOException("rejected")); return; }
             switch (action)
             {
                 case EndPlayerTurnAction end when end.Turn == Pcs.TurnNumber: Phase.PlayersReadyToEndTurn.Add(Bot); break;

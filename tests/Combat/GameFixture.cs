@@ -1,6 +1,7 @@
 // Only the public surfaces touched by the linked production code. No Godot,
 // Steam, engine process, game binaries or player profiles are used here.
 global using MegaCrit.Sts2.Core.Combat;
+global using MegaCrit.Sts2.Core.Combat.History.Entries;
 global using MegaCrit.Sts2.Core.Entities.Cards;
 global using MegaCrit.Sts2.Core.Entities.Creatures;
 global using MegaCrit.Sts2.Core.Entities.Multiplayer;
@@ -23,6 +24,7 @@ namespace MegaCrit.Sts2.Core.Entities.Cards
     {
         public int Cost { get; set; }
         public bool FailsDuringSnapshot { get; set; }
+        public bool CostsX { get; set; }
         public int GetWithModifiers(CostModifiers _) => FailsDuringSnapshot ? throw new InvalidOperationException("bad modifier") : Cost;
     }
     public sealed class CardPile { public List<CardModel> Cards { get; } = new(); }
@@ -39,6 +41,8 @@ namespace MegaCrit.Sts2.Core.Entities.Creatures
         public bool IsPlayer => Player != null;
         public bool IsAlive { get; set; } = true;
         public bool Hittable { get; set; } = true;
+        public bool IsHittable => Hittable;
+        public List<PowerModel> Powers { get; } = new();
         public int Block => 0;
         public int CombatId => 7;
         public int CurrentHp => 30;
@@ -59,8 +63,14 @@ namespace MegaCrit.Sts2.Core.Models
         public string Entry => key;
         public AbstractModel Id => this;
     }
+    public sealed class PowerModel(string key, int amount = 1, Creature? applier = null) : AbstractModel(key)
+    {
+        public int Amount { get; set; } = amount;
+        public Creature? Applier { get; } = applier;
+    }
     public sealed class CardModel(Player owner, string key = "Gift") : AbstractModel(key)
     {
+        public CardModel? DeckVersion { get; set; }
         public Player Owner => owner;
         public CardEnergyCost EnergyCost { get; } = new();
         public int Stars { get; set; }
@@ -107,9 +117,18 @@ namespace MegaCrit.Sts2.Core.Entities.Players
         public Player(ulong id) { NetId = id; Creature.Player = this; }
         public ulong NetId { get; }
         public Creature Creature { get; } = new();
+        public CardPile Deck { get; } = new();
         public PlayerCombatState? PlayerCombatState { get; set; } = new();
         public List<PotionModel?> PotionSlots { get; } = [null, null];
         public bool CanUseOrRemovePotions { get; set; } = true;
+    }
+}
+namespace MegaCrit.Sts2.Core.Combat.History.Entries
+{
+    public record PlayedCard(Player Player, CardModel Card);
+    public record CardPlayFinishedEntry(PlayedCard CardPlay, bool ThisTurn = true)
+    {
+        public bool HappenedThisTurn(CombatState _) => ThisTurn;
     }
 }
 namespace MegaCrit.Sts2.Core.Combat
@@ -137,6 +156,8 @@ namespace MegaCrit.Sts2.Core.Combat
     }
     public sealed class CombatManager
     {
+        public sealed class PublicHistory { public List<object> Entries { get; } = new(); }
+        public PublicHistory History { get; } = new();
         public static CombatManager Instance { get; set; } = null!;
         public CombatTurnState _turnState { get; set; } = null!;
         public bool IsPaused { get; set; }
@@ -148,6 +169,8 @@ namespace MegaCrit.Sts2.Core.Combat
         public bool EndingPlayerTurnPhaseTwo => _turnState.EndingPlayerTurnPhaseTwo;
         public bool PlayerActionsDisabled { get; set; }
         public bool IsPlayerReadyToEndTurn(Player p) => _turnState.PlayersReadyToEndTurn.Contains(p);
+        public bool CannotUndo { get; set; }
+        public bool CanUnEndTurn(Player p) => !CannotUndo && p.Creature.IsAlive && IsPartOfPlayerTurn(p);
         public bool AllPlayersReadyToEndTurn() => _turnState.PlayersReadyToEndTurn.Count == _turnState.State.Players.Count;
         public bool IsPartOfPlayerTurn(Player p) => !IsEnemyTurnStarted &&
             (_turnState.PlayersTakingExtraTurn.Count == 0 || _turnState.PlayersTakingExtraTurn.Contains(p));
@@ -221,6 +244,8 @@ namespace MegaCrit.Sts2.Core.Runs
 {
     public sealed class RunManager
     {
+        public sealed class ConnectedSeats { public HashSet<ulong> PlayerIds { get; } = [100, 200, 300]; }
+        public ConnectedSeats RunLobby { get; } = new();
         public ActionQueueSynchronizer ActionQueueSynchronizer { get; } = new();
         public ActionQueueSet ActionQueueSet { get; } = new();
         public ActionExecutor ActionExecutor { get; } = new();

@@ -25,17 +25,49 @@ internal sealed partial class Team
         if (Bot.PlayerCombatState is not { } pcs || !Bot.Creature.IsAlive)
         {
             endedTurn = null;
+            if (timing == CombatTiming.Smart) Journal.ReportWait(this, SmartWait.None);
             return;
         }
         if (WaitingAfterEnd(pcs, now)) return;
+        // Gate only voluntary actions. Required choices are answered in Step,
+        // even if a human is mid-play and needs the bot to finish an effect.
+        // Check on every decision so a human can undo while we are thinking.
+        var cm = CombatManager.Instance;
+        if ((timing != CombatTiming.Immediate && cm.IsPaused) ||
+            (timing == CombatTiming.AfterHumans && HumanTurns.Read(Run, Manager, cm).Waiting))
+        {
+            policy?.InvalidateCombatDecision();
+            nextThink = now + 80;
+            return;
+        }
         var slot = Run.GetPlayerSlotIndex(Bot);
         decision.Reset(DecisionKind.Combat, null, slot, context: context);
-        if (CombatDecision.Enumerate(CombatManager.Instance, Manager, Bot, context, decision) != NotReady.Ready) return;
+        if (CombatDecision.Enumerate(cm, Manager, Bot, context, decision) != NotReady.Ready) return;
         if (turn != pcs.TurnNumber || context.State != combat)
         {
             turn = pcs.TurnNumber;
             combat = context.State;
             plays = 0;
+        }
+        if (timing == CombatTiming.Smart)
+        {
+            SmartWait wait = SmartWait.None;
+            try
+            {
+                if (plays < PlayLimit) wait = SmartTiming.Read(cm, Manager, Bot, context, decision.Actions);
+            }
+            catch (Exception e)
+            {
+                // Optional timing must not strand this seat on a broken mod hook.
+                Entry.Info($"Turn {turn} skipping smart timing ({e.GetType().Name})");
+            }
+            Journal.ReportWait(this, wait);
+            if (wait != SmartWait.None)
+            {
+                policy?.InvalidateCombatDecision();
+                nextThink = now + 160;
+                return;
+            }
         }
         decision.SealForTest(allowAbandon: false);
         int row = -1;

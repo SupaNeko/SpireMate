@@ -22,6 +22,7 @@ internal sealed partial class Team
         internal uint? LastActionId;
         internal ulong NextProbe;
         internal int Energy, Stars;
+        internal DamageWindow? Damage;
         // Use live object identity. Two copies of the same card can have different
         // temporary costs, and a transfer may replace a card without growing the hand.
         internal readonly Dictionary<CardModel, (int Energy, int Stars, int Level)> Cards =
@@ -49,6 +50,8 @@ internal sealed partial class Team
             else if (legal.Verb == Verb.UsePotion && Bot.PotionSlots[legal.Source.Index] is { } potion)
                 watch.Potions.Add(potion);
         }
+        if (timing == CombatTiming.Smart)
+            watch.Damage = DamageWindow.Read(context.State, Bot, decision.Actions);
         return watch;
     }
 
@@ -58,7 +61,7 @@ internal sealed partial class Team
         TurnEnd? watch = null;
         // A broken cost modifier from another mod must not prevent ending the turn.
         try { watch = RememberOptions(pcs, action.CompletionTask); }
-        catch (Exception e) { Entry.Error(e); }
+        catch (Exception e) { Entry.Info($"Turn {turn} ending without a recheck ({e.GetType().Name})"); }
         Submit(action);
         endedTurn = watch;
         nextThink = now + 70;
@@ -80,6 +83,13 @@ internal sealed partial class Team
 
         nextThink = now + 70;
         if (!watch.End.IsCompleted || watch.Undo is { IsCompleted: false }) return true;
+        // A canceled request or a completed but rejected undo is final. Never
+        // wait on other seats, resubmit, or play on a hypothetical success.
+        if (watch.Undo is { IsCompletedSuccessfully: false })
+        {
+            _ = watch.Undo.Exception;
+            return true;
+        }
         if (!cm.IsPlayerReadyToEndTurn(Bot))
         {
             endedTurn = null;
@@ -97,16 +107,26 @@ internal sealed partial class Team
         // delayed gifts and modifiers that did not enqueue a separate action.
         uint revision = Manager.ActionQueueSet.NextActionId;
         if (watch.LastActionId == revision && now < watch.NextProbe) return true;
-        decision.Reset(DecisionKind.Combat, null, Run.GetPlayerSlotIndex(Bot), context: context);
-        if (!CombatDecision.PreviewAfterUndo(cm, Manager, Bot, context, decision)) return true;
-        watch.LastActionId = revision;
-        watch.NextProbe = now + 240;
-        if (NewOpportunity(watch, pcs) is not { } reason) return true;
+        try
+        {
+            decision.Reset(DecisionKind.Combat, null, Run.GetPlayerSlotIndex(Bot), context: context);
+            if (!CombatDecision.PreviewAfterUndo(cm, Manager, Bot, context, decision)) return true;
+            watch.LastActionId = revision;
+            watch.NextProbe = now + 240;
+            if (NewOpportunity(watch, pcs) is not { } reason) return true;
 
-        var undo = new UndoEndPlayerTurnAction(Bot, turn);
-        Submit(undo);
-        watch.Reason = reason;
-        watch.Undo = undo.CompletionTask;
+            var undo = new UndoEndPlayerTurnAction(Bot, turn);
+            Submit(undo);
+            watch.Reason = reason;
+            watch.Undo = undo.CompletionTask;
+        }
+        catch (Exception e)
+        {
+            // The window may have closed or a modifier failed during preview.
+            // Retire this optional probe and leave the vanilla end untouched.
+            endedTurn = null;
+            Entry.Info($"Turn {turn} remains ended ({e.GetType().Name})");
+        }
         return true;
     }
 
@@ -132,6 +152,9 @@ internal sealed partial class Team
         }
         if (lastCard != null && pcs.Energy > watch.Energy) return T("获得能量", "Gained energy");
         if (lastCard != null && pcs.Stars > watch.Stars) return T("获得星星", "Gained stars");
+        if (lastCard != null && watch.Damage != null &&
+            DamageWindow.Read(context.State, Bot, decision.Actions).ImprovedFrom(watch.Damage))
+            return T("攻击获得增伤", "Attack boost available");
         return null;
     }
 }

@@ -35,6 +35,7 @@ internal sealed class Policy : IDisposable
     private readonly Task<(Actor Model, ObsEncoder Encoder)> loading;
     private readonly RunContext episode;
     private Task<int>? inference;
+    private bool invalidated;
     private (uint actionId, int floor, int turn, ulong shape) requested;
     private ulong since;
     private int sequence;
@@ -77,6 +78,13 @@ internal sealed class Policy : IDisposable
         return Actor.Best(model.Scores(input, out _));
     }
 
+    // Leave the worker alone: the encoder and cycle memory belong to this
+    // seat. Drop its answer even if a reconnect didn't enqueue a new action.
+    internal void InvalidateCombatDecision()
+    {
+        if (inference != null && requested.turn >= 0) invalidated = true;
+    }
+
     // false = still thinking, true with row -1 = use the fallback rules.
     internal bool TryChoose(Decision decision, int turn, ulong now, out int row)
     {
@@ -112,7 +120,7 @@ internal sealed class Policy : IDisposable
                 var done = inference;
                 inference = null;
                 int result = done.GetAwaiter().GetResult();
-                if (key == requested && (uint)result < decision.Actions.Count)
+                if (!invalidated && key == requested && (uint)result < decision.Actions.Count)
                 {
                     row = previous = result;
                     failures = 0;
@@ -139,6 +147,7 @@ internal sealed class Policy : IDisposable
             }
             var bytes = encoder.Payload.ToArray();
             requested = key;
+            invalidated = false;
             since = now;
             int seq = sequence, prev = previous;
             previous = -1;

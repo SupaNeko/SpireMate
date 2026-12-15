@@ -210,6 +210,9 @@ void Refuse(string reason, Action<Team> block)
     Expect(ended.Sent.Count == 1 && ended.Notes.Count == 1, reason);
 }
 Refuse("all players ready", x => x.Phase.PlayersReadyToEndTurn.UnionWith(x.Run.Players));
+#if STS2_BETA
+Refuse("game disallows taking back this turn", x => x.Cm.CannotUndo = true);
+#endif
 Refuse("turn closing phase 1", x => x.Phase.EndingPlayerTurnPhaseOne = true);
 Refuse("turn closing phase 2", x => x.Phase.EndingPlayerTurnPhaseTwo = true);
 Refuse("post-play effects", x => x.Pcs.Phase = PlayerTurnPhase.AutoPostPlay);
@@ -271,18 +274,163 @@ Expect(t.Plays == 55 && t.Sent.Last() is EndPlayerTurnAction && t.UndoCount == 0
 // Local errors must not leave a seat waiting forever on an action that was never queued.
 Expect(Entry.Errors.Count == 0, "ordinary checks did not throw");
 t = Ended(x => x.Give().EnergyCost.FailsDuringSnapshot = true);
-Expect(Entry.Errors.Count == 1 && t.Cm.IsPlayerReadyToEndTurn(t.Bot), "broken modifier does not block voluntary end");
+Expect(Entry.Errors.Count == 0 && t.Cm.IsPlayerReadyToEndTurn(t.Bot), "broken modifier does not block voluntary end");
 t = new Team { FailSubmit = true };
 try { t.Tick(); } catch (IOException) { }
 t.FailSubmit = false;
 t.Tick();
 Expect(t.Sent.Single() is EndPlayerTurnAction && t.Notes.Count == 1, "end can retry after failed submission");
 t.Resolve();
+t = Ended();
 t.Give();
 t.FailSubmit = true;
-try { t.Tick(); } catch (IOException) { }
-t.FailSubmit = false;
 t.Tick();
-Expect(t.UndoCount == 1 && t.Notes.Count == 1, "undo can retry after failed submission");
+t.FailSubmit = false;
+t.Tick(); t.Give(); t.Tick();
+Expect(t.UndoCount == 0 && t.Notes.Count == 1 && t.policy!.Calls == 1, "failed undo is final, no retry or speculative play");
 
+foreach (string failure in new[] { "canceled", "ignored", "faulted" })
+{
+    t = Ended();
+    t.Give();
+    t.Tick();
+    t.Resolve(canceled: failure == "canceled", ignored: failure == "ignored", faulted: failure == "faulted");
+    t.Tick(); t.Give(); t.Tick();
+    Expect(t.Cm.IsPlayerReadyToEndTurn(t.Bot) && t.UndoCount == 1 && t.Sent.Count == 2 &&
+        t.Notes.Count == 1 && t.policy!.Calls == 1, failure + " undo stops without a false resume");
+    t.Phase.PlayersReadyToEndTurn.Clear();
+    t.Pcs.TurnNumber++;
+    t.Tick();
+    Expect(t.Sent.Last() is EndPlayerTurnAction { Turn: 2 }, failure + " undo does not block next turn");
+}
+t = Ended(x => x.Give());
+t.Pcs.Hand.Cards[0].EnergyCost.FailsDuringSnapshot = true;
+t.Tick(); t.Give(); t.Tick();
+Expect(t.UndoCount == 0 && t.Notes.Count == 1, "optional recheck failure leaves the turn ended");
+
+// A late seat must not even start a combat inference until the human
+// phase permits playing. Only the selected bot's timing changes.
+t = new Team(after: true);
+var host = t.Run.Players[0];
+var guest = t.Run.Players[2];
+var first = t.Give();
+t.policy!.Choose = a => a.FindIndex(x => x.Verb == Verb.PlayCard);
+t.Tick();
+Expect(t.policy.Calls == 0 && t.Sent.Count == 0 && t.Notes.Count == 0, "wait before choosing anything");
+Expect(HumanTurns.Read(t.Run, t.Manager, t.Cm) == new HumanTurns(0, 2), "two humans initially active");
+t.Phase.PlayersReadyToEndTurn.Add(host);
+t.Cm.PlayerActionsDisabled = true;
+t.Tick();
+Expect(t.policy.Calls == 0 && HumanTurns.Read(t.Run, t.Manager, t.Cm) == new HumanTurns(1, 2), "guest still active");
+t.Phase.PlayersReadyToEndTurn.Add(guest);
+t.Manager.ActionQueueSet.IsEmpty = false;
+t.Tick();
+Expect(t.policy.Calls == 0, "last human's effect still queued");
+t.Manager.ActionQueueSet.IsEmpty = true;
+t.Manager.ActionExecutor.IsRunning = true;
+t.Tick();
+Expect(t.policy.Calls == 0, "last human's effect still executing");
+t.Manager.ActionExecutor.IsRunning = false;
+t.Cm.IsPaused = true;
+t.Tick();
+Expect(t.policy.Calls == 0, "late AI stays idle during a game pause even after all humans end");
+t.Cm.IsPaused = false;
+t.policy.Busy = true;
+t.Tick();
+Expect(t.policy.Calls == 1 && t.Sent.Count == 0, "all humans ended, initial inference pending");
+t.Phase.PlayersReadyToEndTurn.Remove(guest);
+t.Tick();
+Expect(t.policy.Invalidations == 1 && t.policy.Calls == 1 && t.Sent.Count == 0, "pause and invalidate on human undo");
+t.Pcs.Hand.Cards.Remove(first);
+var replacement = t.Give(key: "New choice");
+t.policy.Busy = false;
+t.Tick();
+Expect(t.policy.Calls == 1 && t.Sent.Count == 0, "decision stays suspended");
+t.Phase.PlayersReadyToEndTurn.Add(guest);
+t.Tick();
+Expect(t.Sent.Single() is PlayCardAction changed && changed.Card == replacement, "re-evaluate the live hand");
+t.Resolve();
+t.Phase.PlayersReadyToEndTurn.Remove(host);
+t.policy.Choose = a => a.FindIndex(x => x.Verb == Verb.EndTurn);
+t.Tick();
+Expect(t.Sent.Count == 1, "undo between two actions pauses voluntary ending too");
+t.Phase.PlayersReadyToEndTurn.Add(host);
+t.Tick(); t.Resolve();
+Expect(t.Sent.Count == 2 && t.Cm.AllPlayersReadyToEndTurn(), "submit ordinary end without holding the last seat");
+t.Phase.PlayersReadyToEndTurn.Clear();
+t.Pcs.TurnNumber++;
+t.Tick();
+Expect(t.Sent.Count == 2, "next turn waits again");
+t.Bot.PotionSlots[0] = new PotionModel(t.Bot);
+t.policy.Choose = a => a.FindIndex(x => x.Verb == Verb.UsePotion);
+t.Tick();
+Expect(t.Sent.Count == 2, "potions are also gated");
+t.Phase.PlayersReadyToEndTurn.UnionWith([host, guest]);
+t.Tick();
+Expect(t.Sent.Last() is UsePotionAction, "potion still chosen by the model");
+
+t = new Team(after: true);
+t.Run.Players.RemoveAt(2);
+t.policy = null;
+t.Give();
+t.Tick();
+Expect(t.Sent.Count == 0, "late rule applies to local fallback too");
+t.Phase.PlayersReadyToEndTurn.Add(t.Run.Players[0]);
+t.Tick();
+Expect(t.Sent.Single() is PlayCardAction, "local host ended");
+
+t = new Team(after: true);
+t.Run.Players[0].Creature.IsAlive = false;
+t.Manager.RunLobby.PlayerIds.Remove(300);
+t.Tick();
+Expect(t.Sent.Single() is EndPlayerTurnAction, "no wait on dead or disconnected humans");
+t = new Team(after: true);
+t.Run.Players[0].Creature.IsAlive = false;
+t.Manager.RunLobby.PlayerIds.Remove(300);
+t.Manager.RunLobby.PlayerIds.Add(300);
+t.Tick();
+Expect(t.Sent.Count == 0 && HumanTurns.Read(t.Run, t.Manager, t.Cm) == new HumanTurns(0, 1), "reconnected human takes part");
+t.Phase.PlayersTakingExtraTurn.Add(t.Bot);
+t.Tick();
+Expect(t.Sent.Single() is EndPlayerTurnAction, "bot-only extra turn has no human dependency");
+t = new Team(after: true);
+t.Phase.PlayersTakingExtraTurn.Add(t.Run.Players[0]);
+t.Phase.PlayersReadyToEndTurn.Add(t.Run.Players[0]);
+t.Tick();
+Expect(t.Sent.Count == 0, "do not act on a human-only extra turn");
+
+t = new Team(after: true);
+peer = new Team(t, after: true);
+t.Tick(); peer.Tick();
+Expect(t.Sent.Count == 0 && peer.Sent.Count == 0, "both late seats wait on the host");
+t.Phase.PlayersReadyToEndTurn.Add(t.Run.Players[0]);
+t.Tick(); peer.Tick();
+Expect(t.Sent.Count == 1 && peer.Sent.Count == 0, "first late seat acts without waiting on second, queue respected");
+t.Resolve(); peer.Tick(); peer.Resolve();
+Expect(t.Cm.AllPlayersReadyToEndTurn(), "two late bots cannot deadlock");
+t = new Team();
+peer = new Team(t, after: true);
+t.Tick(); t.Resolve(); peer.Tick();
+Expect(t.Sent.Count == 1 && peer.Sent.Count == 0, "mixed orders independent");
+t.Phase.PlayersReadyToEndTurn.Add(t.Run.Players[0]);
+peer.Tick(); peer.Resolve();
+Expect(t.Cm.AllPlayersReadyToEndTurn(), "mixed orders finish normally");
+
+t = new Team(after: true);
+peer = new Team(t);
+t.Phase.PlayersReadyToEndTurn.Add(t.Run.Players[0]);
+t.Tick(); t.Resolve();
+t.Phase.PlayersReadyToEndTurn.Remove(t.Run.Players[0]);
+t.Give(); t.Tick();
+Expect(t.UndoCount == 1, "late bot can still request a native undo on a gift");
+t.Resolve();
+t.policy!.Choose = a => a.FindIndex(x => x.Verb == Verb.PlayCard);
+t.Tick();
+Expect(t.Sent.Count == 2 && t.policy.Calls == 1, "a successful undo does not bypass a human who resumed");
+t.Phase.PlayersReadyToEndTurn.Add(t.Run.Players[0]);
+t.Tick();
+Expect(t.Sent.Last() is PlayCardAction && t.policy.Calls == 2, "resumed bot uses the current state after humans");
+Expect(Entry.Errors.Count == 0, "no error logging on expected undo or timing paths");
+
+SmartChecks.Run(Expect);
 Console.WriteLine($"Passed {checks} offline combat checks.");

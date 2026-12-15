@@ -66,10 +66,15 @@ public struct SpireMateNotice : INetMessage
 
 internal static class Journal
 {
-    internal const byte Nick = 1, Adventure = 2, Battle = 3, Mode = 4;
+    internal const byte Nick = 1, Adventure = 2, Battle = 3, Mode = 4, Timing = 5, Waiting = 6;
     internal record Note(uint Number, ulong Id, byte Kind, int Floor, int Turn, string Text);
-    private sealed record Snapshot(Dictionary<ulong, string> Names, List<Note> Records);
+    private sealed record Snapshot(Dictionary<ulong, string> Names, List<Note> Records,
+        ulong[]? AfterHumans = null, ulong[]? Smart = null);
     private static readonly Dictionary<ulong, string> names = new();
+    // Host-edited lobby settings. Only clients register the notice receiver,
+    // where these values are a read-only mirror for the inspector.
+    private static readonly Dictionary<ulong, CombatTiming> timings = new();
+    private static readonly Dictionary<ulong, SmartWait> waits = new();
     private static readonly Dictionary<ulong, string> engines = new();
     private static readonly SortedDictionary<uint, Note> history = new();
     private static readonly Queue<(ulong peer, SpireMateNotice notice)> backlog = new();
@@ -82,6 +87,8 @@ internal static class Journal
     internal static IEnumerable<Note> Lines => history.Values;
     internal static string Name(ulong id) => names.GetValueOrDefault(id, "SpireMate " + (id - Lobby.BotId + 1));
     internal static string Engine(ulong id) => engines.GetValueOrDefault(id, "Loading");
+    internal static CombatTiming TimingFor(ulong id) => timings.GetValueOrDefault(id);
+    internal static SmartWait WaitingFor(ulong id) => waits.GetValueOrDefault(id);
 
     internal static string Clean(string? input)
     {
@@ -102,6 +109,8 @@ internal static class Journal
         service = net;
         history.Clear();
         names.Clear();
+        timings.Clear();
+        waits.Clear();
         engines.Clear();
         backlog.Clear();
         sequence = 0;
@@ -127,6 +136,19 @@ internal static class Journal
             RefreshPlates(n.Id);
         }
         else if (n.Kind == Mode) engines[n.Id] = n.Text;
+        else if (n.Kind == Timing && n.Text is "after" or "smart" or "now")
+        {
+            if (n.Text == "now") timings.Remove(n.Id);
+            else timings[n.Id] = n.Text == "after" ? CombatTiming.AfterHumans : CombatTiming.Smart;
+            waits.Remove(n.Id);
+            savedSequence = null;
+        }
+        else if (n.Kind == Waiting && n.Text is "human" or "ally" or "clear")
+        {
+            if (n.Text == "clear") waits.Remove(n.Id);
+            else waits[n.Id] = n.Text == "human" ? SmartWait.Human : SmartWait.Ally;
+            return; // Transient F8 status, never part of the log or save.
+        }
         else if (n.Kind is Adventure or Battle && n.Number > 0)
         {
             history[n.Number] = n;
@@ -150,7 +172,31 @@ internal static class Journal
     {
         Bind(host);
         names.Remove(id);
+        if (TimingFor(id) != CombatTiming.Immediate) Publish(host, TimingNote(id, CombatTiming.Immediate));
         Publish(host, new Note(0, id, Nick, 0, 0, Name(id)));
+    }
+
+    private static Note TimingNote(ulong id, CombatTiming timing) => new(0, id, Timing, 0, 0, timing switch
+    {
+        CombatTiming.AfterHumans => "after", CombatTiming.Smart => "smart", _ => "now"
+    });
+
+    internal static void SetTiming(StartRunLobby lobby, ulong id, CombatTiming timing)
+    {
+        if (!Lobby.CanEdit(lobby) || lobby.NetService is not NetHostGameService host || service != host ||
+            !Lobby.IsBot(id) || !lobby.Players.Any(p => p.id == id) || TimingFor(id) == timing) return;
+        Publish(host, TimingNote(id, timing));
+    }
+
+    private static Note WaitNote(ulong id, SmartWait reason) => new(0, id, Waiting, 0, 0, reason switch
+    {
+        SmartWait.Human => "human", SmartWait.Ally => "ally", _ => "clear"
+    });
+
+    internal static void ReportWait(Team t, SmartWait reason)
+    {
+        if (service == t.Host && WaitingFor(t.Bot.NetId) != reason)
+            Publish(t.Host, WaitNote(t.Bot.NetId, reason));
     }
 
     internal static void Rename(StartRunLobby lobby, ulong id, string value)
@@ -199,6 +245,8 @@ internal static class Journal
         {
             if (__instance != service || Lobby.IsBot(peerId)) return;
             foreach (var (id, name) in names) __instance.SendMessage(Wire(new Note(0, id, Nick, 0, 0, name)), peerId);
+            foreach (var (id, timing) in timings) __instance.SendMessage(Wire(TimingNote(id, timing)), peerId);
+            foreach (var (id, wait) in waits) __instance.SendMessage(Wire(WaitNote(id, wait)), peerId);
             foreach (var (id, mode) in engines) __instance.SendMessage(Wire(new Note(0, id, Mode, 0, 0, mode)), peerId);
             foreach (var line in Lines) backlog.Enqueue((peerId, Wire(line)));
         }
@@ -256,6 +304,12 @@ internal static class Journal
                 JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(file)) is { } save)
             {
                 foreach (var (id, name) in save.Names) Accept(new Note(0, id, Nick, 0, 0, name));
+                foreach (var seat in run.Players.Where(p => Lobby.IsBot(p.NetId)))
+                {
+                    var id = seat.NetId;
+                    if (save.AfterHumans?.Contains(id) == true) Accept(TimingNote(id, CombatTiming.AfterHumans));
+                    else if (save.Smart?.Contains(id) == true) Accept(TimingNote(id, CombatTiming.Smart));
+                }
                 foreach (var record in save.Records)
                     if (record.Kind is Battle or Adventure && record.Text?.Length <= 200) Accept(record);
             }
@@ -283,7 +337,9 @@ internal static class Journal
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            var json = JsonSerializer.Serialize(new Snapshot(names, history.Values.ToList()));
+            ulong[] WithTiming(CombatTiming timing) => timings.Where(p => p.Value == timing).Select(p => p.Key).Order().ToArray();
+            var json = JsonSerializer.Serialize(new Snapshot(names, history.Values.ToList(),
+                WithTiming(CombatTiming.AfterHumans), WithTiming(CombatTiming.Smart)));
             File.WriteAllText(file + ".tmp", json);
             File.Move(file + ".tmp", file, true);
             savedSequence = sequence;

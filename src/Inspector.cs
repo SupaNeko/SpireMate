@@ -24,7 +24,7 @@ internal sealed partial class Inspector
     private readonly PanelContainer window;
     private readonly Button[] tabs = new Button[4];
     private readonly List<Button> seats = new();
-    private readonly Label health, gold, cards, relics, status;
+    private readonly Label health, gold, cards, relics, status, timing;
     private readonly ScrollContainer scroll;
     private readonly VBoxContainer body;
     private int index;
@@ -104,6 +104,9 @@ internal sealed partial class Inspector
         gold.SizeFlagsStretchRatio = 1.15f;
         cards = Ui.Text(values, "", 18, Ui.White, true);
         relics = Ui.Text(values, "", 18, Ui.White, true);
+        timing = Ui.Text(sheet, "", 17, Ui.Teal, true);
+        timing.Name = "MateTurnStatus";
+        timing.HorizontalAlignment = HorizontalAlignment.Center;
         var tabRow = Ui.Row(sheet, 6);
         var titles = new[] { T("概览", "Status"), T("牌组", "Deck"), T("冒险日志", "Journey"), T("战斗记录", "Battle") };
         for (int i = 0; i < tabs.Length; i++)
@@ -196,6 +199,40 @@ internal sealed partial class Inspector
         scroll.ScrollVertical = 0;
     }
 
+    // Local vanilla flags take precedence. Only the host knows why Smart is
+    // waiting, so it sends changes to that label without sharing any cards.
+    private string TurnStatus(Player p)
+    {
+        var mode = Journal.TimingFor(p.NetId);
+        string order = mode switch
+        {
+            CombatTiming.AfterHumans => T("AI 后打", "After humans"),
+            CombatTiming.Smart => T("智能配合", "Smart"),
+            _ => T("AI 先打", "Act now")
+        };
+        var cm = CombatManager.Instance;
+        if (!cm.IsInProgress || p.PlayerCombatState == null) return order;
+        string prefix = order + "   ·   ";
+        if (!p.Creature.IsAlive) return prefix + T("已倒下", "Down");
+        if (cm.IsOverOrEnding || cm.EndingPlayerTurnPhaseOne || cm.EndingPlayerTurnPhaseTwo)
+            return prefix + T("正在结算", "Resolving");
+        if (cm.DebugOnlyGetState()?.CurrentSide == CombatSide.Enemy) return prefix + T("敌方回合", "Enemy turn");
+        if (!cm.IsPartOfPlayerTurn(p)) return prefix + T("队友额外回合", "Ally extra turn");
+        if (cm.IsPlayerReadyToEndTurn(p)) return prefix + T("已结束回合", "Turn ended");
+        if (cm.IsExecutingCardOrPotionEffect(p)) return prefix + T("正在行动", "Acting");
+        if (mode == CombatTiming.AfterHumans && HumanTurns.Read(run, RunManager.Instance, cm) is { Waiting: true } turns)
+            return prefix + T($"等待真人结束回合（{turns.Ended}/{turns.Total}）",
+                $"Waiting for humans ({turns.Ended}/{turns.Total} ended)");
+        if (cm.IsPaused || !RunManager.Instance.ActionQueueSet.IsEmpty || RunManager.Instance.ActionExecutor.IsRunning)
+            return prefix + T("等待结算", "Waiting for effects");
+        if (mode == CombatTiming.Smart)
+        {
+            if (Journal.WaitingFor(p.NetId) == SmartWait.Human) return prefix + T("等待真人增伤", "Waiting for a human boost");
+            if (Journal.WaitingFor(p.NetId) == SmartWait.Ally) return prefix + T("等待 AI 辅助", "Waiting for AI support");
+        }
+        return prefix + T("正在思考", "Thinking");
+    }
+
     private void Update(ulong now)
     {
         root.Visible = MegaCrit.Sts2.Core.Nodes.CommonUi.NModalContainer.Instance?.OpenModal == null;
@@ -209,6 +246,7 @@ internal sealed partial class Inspector
             "SpireNet" => "SpireNet", "Fallback" => T("内置策略", "Rules"), _ => T("载入中", "Loading")
         };
         status.Text = T($"第 {run.TotalFloor} 层  ·  ", $"Floor {run.TotalFloor}  ·  ") + engine;
+        timing.Text = TurnStatus(p);
         for (int i = 0; i < seats.Count; i++)
         {
             string name = Journal.Name(bots[i].NetId);

@@ -27,18 +27,18 @@
 
 ## 安装
 
-**v0.3.0 用一个安装包支持两个游戏版本。** 房主和好友安装同一份，启动时自动匹配。切换游戏分支后不用重装模组。联机全员仍须使用相同的游戏版本。
+**v0.5.0 用一个安装包支持两个游戏版本。** 房主和好友安装同一份，启动时自动匹配。切换游戏分支后不用重装模组。联机全员仍须使用相同的游戏版本。
 
 | Windows x64 游戏版本 | 真人和 AI 都能选择的职业 |
 | --- | --- |
 | 正式版 v0.111.1（cc1f9462） | 铁甲战士、静默猎手、故障机器人、储君、亡灵契约师 |
 | 测试版 v0.115.0（5b7e59a8） | 上述五个职业和愚者 |
 
-可从[创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3855449205)订阅，或按以下步骤手动安装。安装后请在模组列表确认版本为 **0.3.0**。两种方式只选一种。
+[创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3855449205)订阅和手动安装只选一种。请在模组列表核对实际版本，从 v0.4.0 起，可分别设置每名 AI 先打或后打。**v0.5.0** 新增「智能配合」。
 
 六个职业的 SpireNet 模型全部内置。房主在游戏进程内用 CPU 推理，无需另装 Python、PyTorch、.NET SDK、推理服务或其他前置模组。AI 不需要联网或密钥。在线组队仍需正常的游戏联机连接。
 
-1. 退出游戏，从 [Releases](https://github.com/SupaNeko/SpireMate/releases/latest) 下载 **SpireMate-0.3.0-win64.zip**，约 407 MiB。
+1. 退出游戏，准备本版完整包 **SpireMate-0.5.0-win64.zip**，约 407 MiB。[Releases](https://github.com/SupaNeko/SpireMate/releases) 列出已公开的版本。
 2. 把压缩包内的整个 `SpireMate` 文件夹放进游戏的 `mods` 目录。检查 `mods/SpireMate/` 里直接包含 `SpireMate.dll`、`SpireMateBeta.dll`、`SpireMate.json`、`NOTICE.txt` 和 `models` 文件夹。两个 DLL 都要保留。
 3. 启动游戏，启用模组，按提示重启。联机时全员使用相同的游戏版本、玩法模组及模组版本。
 
@@ -48,7 +48,9 @@
 
 - **准备前**，房主给每位搭子起名、选职业、添加或移除席位。地图选路和公共事件可以跟随房主，也可以独立投票。
 - **宝箱房**里，AI 会主动选遗物。撞选时由游戏结算，日志会分别记下想要的和最终获得的遗物。
-- **战斗中**，AI 自动出牌和使用药水。它结束回合后，如果同一玩家阶段收到可用的牌或资源，会尝试撤销结束并重新评估。
+- **出手顺序**在每名 AI 的职业旁单独设置。默认「AI 先打」会与真人同时行动。「AI 后打」会等本回合所有真人结束并结算完动作再出手。后打搭子之间互不等待。
+- **智能配合**会让有可用辅助牌的搭子先行动。真人牌组有易伤、夹击、击倒等增伤牌时，能进攻的搭子会等效果生效或相关真人结束。搭子仍自行决定出什么牌和打谁。[查看具体规则](docs/Play.md#智能配合)
+- **战斗中**，真人撤销结束时，后打 AI 会暂停下一步。已结束的 AI 收到可用的牌或资源时，会尝试撤销自己的结束。游戏允许并确认后才重新决策。
 - **按 F8**，任何队友都能查看 AI 的状态、牌组、遗物、金币、冒险日志和逐步战斗记录。每个人单独操作自己的只读窗口。愚者的战斗概览还显示箭矢和旋律。
 - **续局时**，由原房主从多人游戏菜单继续。AI 会自动归队。设置和日志保存在房主的 `%LOCALAPPDATA%\SpireMate`。
 
@@ -59,7 +61,7 @@
 
 ## English quick start
 
-SpireMate is an unofficial co-op teammate mod for Slay the Spire 2 on Windows x64, supporting stable v0.111.1 (cc1f9462) and public-beta v0.115.0 (5b7e59a8). Both builds use the same v0.3.0 download. Keep both DLLs. All players in a lobby must use the same game build and mod version. Extract the `SpireMate` directory into the game's `mods` folder, enable the mod and restart. Use **Multiplayer → Local co-op** for one account, or **+ Add AI** in a standard online lobby. Up to four seats total. Press **F8** for the read-only inspector and combat log.
+SpireMate is an unofficial co-op teammate mod for Slay the Spire 2 on Windows x64, supporting stable v0.111.1 (cc1f9462) and public-beta v0.115.0 (5b7e59a8). Both builds use the same v0.5.0 download. Keep both DLLs. All players in a lobby must use the same game build and mod version. Extract the `SpireMate` directory into the game's `mods` folder, enable the mod and restart. Use **Multiplayer → Local co-op** for one account, or **+ Add AI** in a standard online lobby. Up to four seats total. Before readying up, choose **Act now** (default), **After humans** or **Smart** per AI. After humans waits for all active humans to finish. Smart gives playable support priority and can wait for damage boosts in public human decks. It only changes timing. The AI chooses its own actions and targets. Press **F8** for live status and the read-only combat log.
 
 The six included models run on the host CPU. No external runtime or API key is needed. Both humans and AI can use five characters on stable and six on beta, including the Fool. Ascension 0–10 is available in standard play. Finish an active multiplayer run before removing it.
 
