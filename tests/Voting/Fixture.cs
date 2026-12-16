@@ -8,9 +8,14 @@ global using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 global using MegaCrit.Sts2.Core.Events;
 global using MegaCrit.Sts2.Core.Models;
 global using MegaCrit.Sts2.Core.Multiplayer.Messages.Game.Sync;
+global using MegaCrit.Sts2.Core.Entities.Multiplayer;
 global using SpireHost.Driver;
 global using SpireMate;
 
+namespace MegaCrit.Sts2.Core.Entities.Multiplayer
+{
+    enum NetScreenType { None, Map }
+}
 namespace MegaCrit.Sts2.Core.Map
 {
     enum MapPointType { Shop, Treasure, RestSite, Monster, Elite, Boss, Ancient, Unknown }
@@ -28,7 +33,8 @@ namespace MegaCrit.Sts2.Core.Map
         public MapPoint? SecondBossMapPoint { get; set; }
         public List<MapPoint> Grid { get; } = new();
         public int GetRowCount() => 4;
-        public MapPoint? GetPoint(Coord coord) => Grid.FirstOrDefault(p => p.coord == coord);
+        public MapPoint? GetPoint(Coord coord) => coord == SecondBossMapPoint?.coord ? SecondBossMapPoint :
+            Grid.FirstOrDefault(p => p.coord == coord);
     }
     static class MapTravel
     {
@@ -60,6 +66,7 @@ namespace MegaCrit.Sts2.Core.Rooms
     sealed class CombatRoom : Room { public bool ShouldResumeParentEventAfterCombat { get; set; } = true; }
     sealed class MerchantRoom : Room;
     sealed class EventRoom : Room;
+    sealed class MapRoom : Room;
 }
 namespace MegaCrit.Sts2.Core.Multiplayer.Game
 {
@@ -93,6 +100,11 @@ namespace MegaCrit.Sts2.Core.Multiplayer.Game
     }
     sealed class Services
     {
+        public sealed record Peer(int peerId);
+        public List<Peer> ConnectedPeers { get; } = new();
+        public Services InputSynchronizer => this;
+        public NetScreenType Screen { get; set; }
+        public NetScreenType GetScreenType(int _) => Screen;
         public Votes MapSelectionSynchronizer { get; } = new();
         public EventsState EventSynchronizer { get; } = new();
     }
@@ -110,9 +122,11 @@ namespace MegaCrit.Sts2.Core.Models
     sealed class EventModel
     {
         public EventModel Id => this;
-        public string Entry => "Shared test";
+        public string Entry { get; set; } = "Shared test";
         public bool IsFinished { get; set; }
         public bool IsShared { get; set; } = true;
+        public Actor Owner { get; set; } = null!;
+        public EventOption? Description { get; set; }
         public List<EventOption> CurrentOptions { get; } = new();
     }
 }
@@ -120,14 +134,17 @@ namespace MegaCrit.Sts2.Core.Events
 {
     sealed class EventOption(string key)
     {
-        public string TextKey => key;
+        public string TextKey { get; } = key;
+        public string LocEntryKey { get; set; } = key;
+        public Func<Task>? OnChosen { get; set; }
         public EventOption Title => this;
-        public string GetFormattedText() => key;
+        public EventOption? Description { get; set; }
+        public string GetFormattedText() => TextKey;
         public bool IsProceed { get; set; }
         public bool IsLocked { get; set; }
         public bool WasChosen { get; set; }
         public bool DisableOnChosen { get; set; } = true;
-        public string? Relic { get; set; }
+        public EventModel? Relic { get; set; }
         public Func<Actor, bool>? WillKillPlayer { get; set; }
     }
 }
@@ -194,7 +211,11 @@ namespace SpireHost.Driver
 namespace SpireMate
 {
     static class Caption { public static string Plain(string text) => text; }
-    static class Entry { public static void Info(string message) { } }
+    static class Entry
+    {
+        public static readonly List<string> Messages = new();
+        public static void Info(string message) => Messages.Add(message);
+    }
     sealed class Actor(int seat)
     {
         public int Seat { get; } = seat;
@@ -219,6 +240,7 @@ namespace SpireMate
     {
         public TestRun Run { get; } = run;
         public Services Manager { get; } = services;
+        public Services Host => Manager;
         public Actor Bot => Run.Players[Seat];
         public Actor Human => Run.Players[0];
         public int Seat { get; } = seat;
@@ -245,11 +267,21 @@ namespace SpireMate
             EventVotes.Add(vote);
             Manager.EventSynchronizer.Ballots[Bot] = vote.optionIndex;
         }
-        private void Send(OptionIndexChosenMessage choice) => PersonalChoices.Add(choice);
+        public Action<int>? Apply { get; set; }
+        private void Send(OptionIndexChosenMessage choice)
+        {
+            PersonalChoices.Add(choice);
+            Apply?.Invoke((int)choice.optionIndex);
+        }
+        public void HostClick(int index)
+        {
+            if (CaptureHostPick(Manager.EventSynchronizer.GetEventForPlayer(Human), index) is { } pick)
+                RememberHostPick(pick);
+        }
         public bool EventTick(ulong now = 1000) => now < eventAt || Event(now);
         public void Result(uint index) => RecordSharedResult(index);
         public void Flush() { while (deferred.TryDequeue(out var work)) work(); }
-        public void Tick() => VoteForRoute();
+        public void Tick(ulong now = 1000) => VoteForRoute(now);
         private bool Query(Decision d, out LegalAction? selected)
         {
             Queries++;

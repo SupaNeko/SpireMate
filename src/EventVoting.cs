@@ -8,76 +8,138 @@ namespace SpireMate;
 
 internal sealed partial class Team
 {
-    private EventOption? lastOption;
-
     private bool Event(ulong now)
     {
         var sync = Manager.EventSynchronizer;
         if (sync.Events.Count() < Run.Players.Count) return true;
         var ev = sync.GetEventForPlayer(Bot);
-        if (ev == null || ev.IsFinished) return false;
-        var options = ev.CurrentOptions;
+        if (ev == null) return true;
         bool shared = sync.IsShared;
         uint page = sync._pageIndex;
-        // The synchronizer clears all ballots and advances its page before applying
-        // the old option. Wait for the new buttons on every seat, not for a human vote.
-        if (sync._pendingOptionTasks.Any(t => !t.IsCompleted) &&
-            (shared || lastOption != null && options.Contains(lastOption))) return true;
-        if (options.Count == 0) return true;
-        if (options.All(o => o.IsProceed)) return false;
+        if (eventProgress == null || eventProgress.Model != ev || eventProgress.Page != page)
+            eventProgress = new(ev, page);
+        var progress = eventProgress;
 
-        int index;
-        string label = "";
+        // Shared resolution advances the ballot before replacing the buttons.
+        // Personal handlers can finish at different times, including on a new page.
+        if (shared ? sync._pendingOptionTasks.Any(t => !t.IsCompleted) : progress.Pending is { IsCompleted: false })
+            return EventBlocked(progress, now, "resolving");
+        if (ev.IsFinished) return false;
+        // The host broadcasts before its local handler runs. If a mod swallows
+        // that message, a retry could apply the same cost twice on a peer.
+        if ((progress.SentVote is { } vote && sync.GetPlayerVote(Bot) != vote) ||
+            (progress.Sent is { WasChosen: false } sent && ev.CurrentOptions.Contains(sent)))
+            return EventBlocked(progress, now, "unconfirmed");
+        progress.SentVote = null;
+        progress.Sent = null;
+        if (ev.CurrentOptions.Count == 0) return EventBlocked(progress, now, "no-buttons");
+        if (ev.CurrentOptions.All(o => o.IsProceed)) return false;
+
+        uint? mine = null, host = null;
+        bool follow = shared && sharedEventMode == VoteMode.FollowHost;
         if (shared)
         {
-            var mine = sync.GetPlayerVote(Bot);
-            if (sharedEventMode == VoteMode.Independent && mine.HasValue) return true;
-            if (sync.Events.Any(e => e.IsFinished || e.CurrentOptions.Count != options.Count)) return true;
-
-            if (sharedEventMode == VoteMode.FollowHost)
+            mine = sync.GetPlayerVote(Bot);
+            if (!follow && mine.HasValue) return true;
+            if (page >= EventIndexLimit || sync.Events.Any(e => e.IsFinished || e.CurrentOptions.Count == 0))
+                return EventBlocked(progress, now, "incomplete-shared-page");
+            if (follow)
             {
-                if (sync.GetPlayerVote(Human) is not { } host || host == mine || host >= options.Count)
-                    return true;
-                index = (int)host;
-                label = T("跟随房主", "Follow host");
-                // Do not send an impossible local button press if a requirement
-                // differs by seat. Use a legal alternative to keep the vote moving.
-                if (!Clickable(options[index]) || options[index].WillKillPlayer?.Invoke(Bot) == true)
+                host = sync.GetPlayerVote(Human);
+                if (!host.HasValue || host == mine) return true;
+            }
+            if (sync.Events.Any(e => e.CurrentOptions.Count != ev.CurrentOptions.Count)) progress.Reason = "unequal-buttons";
+        }
+        var options = ev.CurrentOptions.ToArray();
+        progress.ReadySince ??= now;
+        if (options.Length > EventIndexLimit) progress.Reason = "large-page";
+        if (progress.Reason == null && (shared ? sync.Events.Any(IsModdedEvent) : IsModdedEvent(ev)))
+            progress.Reason = "modded";
+        if (progress.Reason == null && now >= progress.ReadySince + DecisionTimeoutMs)
+            progress.Reason = "timeout";
+
+        int index = -1;
+        string label = "";
+        if (progress.Reason == null)
+        {
+            try
+            {
+                if (host is { } voted && voted < options.Length && Clickable(options[voted]) &&
+                    options[voted].WillKillPlayer?.Invoke(Bot) != true)
+                {
+                    index = (int)voted;
+                    label = T("跟随房主", "Follow host");
+                }
+                else
                 {
                     if (mine.HasValue || !ChooseEventOption(ev, out index)) return true;
-                    label = T("房主选项不可用，改投", "Host choice unavailable, voted");
+                    if (shared) label = follow ? T("房主选项不可用，改投", "Host choice unavailable, voted")
+                        : T("自主投票", "Independent vote");
                 }
             }
-            else
+            catch (System.Exception ex)
             {
-                if (!ChooseEventOption(ev, out index)) return true;
-                label = T("自主投票", "Independent vote");
+                // A mod may replace a vanilla button, tooltip or page builder.
+                // Recover only before submission. Never retry a network send here.
+                progress.Reason = "option-error-" + ex.GetType().Name;
             }
-            if (page != sync._pageIndex || Run.CurrentRoom != room || ev.IsFinished ||
-                ev != sync.GetEventForPlayer(Bot) || sync.GetPlayerVote(Bot) != mine) return true;
         }
-        else if (!ChooseEventOption(ev, out index)) return true;
-
-        if ((uint)index >= options.Count) return shared;
+        if (progress.Reason != null)
+        {
+            if (shared)
+            {
+                host ??= sync.GetPlayerVote(Human);
+                // A human vote may win even when we vote differently. Never
+                // complete a ballot with an out-of-range index on another seat.
+                int limit = System.Math.Min(EventIndexLimit, sync.Events.Min(e => e.CurrentOptions.Count));
+                if (Run.Players.Any(p => sync.GetPlayerVote(p) is { } v && v >= limit))
+                    return EventBlocked(progress, now, "unsafe-shared-ballot");
+                if (mine.HasValue && (host == null || !sync.Events.All(e => CanUseFallback(e, (int)host))))
+                    return true;
+            }
+            index = CompatibleOption(progress, now, host, out label);
+        }
+        if ((uint)index >= options.Length || index >= EventIndexLimit)
+            return EventBlocked(progress, now, "no-safe-choice");
         var option = options[index];
-        if (!shared && lastOption == option && option.DisableOnChosen) return false;
-        if (!Clickable(option)) return true;
-        lastOption = option;
+        if (page != sync._pageIndex || shared != sync.IsShared || Run.CurrentRoom != room || ev.IsFinished ||
+            ev != sync.GetEventForPlayer(Bot) || !ev.CurrentOptions.SequenceEqual(options) || !Clickable(option) ||
+            shared && (sync.GetPlayerVote(Bot) != mine || mine == index ||
+                host.HasValue && sync.GetPlayerVote(Human) != host)) return true;
+
+        SubmitEventOption(now, progress, option, index, label);
+        return true;
+    }
+
+    private void SubmitEventOption(ulong now, EventProgress progress, EventOption option, int index, string label)
+    {
+        var ev = progress.Model;
+        var page = progress.Page;
+        bool shared = Manager.EventSynchronizer.IsShared;
         eventAt = shared ? now : now + 650;
-        Entry.Info($"Event {ev.Id.Entry} player={Bot.NetId} page={page} shared={shared} -> {option.TextKey}");
+        Entry.Info($"Event {ev.Id.Entry} player={Bot.NetId} page={page} shared={shared} -> {option.TextKey}" +
+            (progress.Reason == null ? "" : $" compatibility={progress.Reason} step={progress.Step} index={index}"));
         var choice = OptionTitle(option);
         if (shared)
         {
             Note(T($"公共事件 · 第 {page + 1} 页 · {label}", $"Shared event · Page {page + 1} · {label}") +
                 $"  ·  {Title(ev)}  ·  {choice}");
+            progress.SentVote = (uint)index;
             Send(new VotedForSharedEventOptionMessage { pageIndex = page, optionIndex = (uint)index, location = Location });
         }
         else
         {
-            Note(Title(ev) + "   ·   " + choice);
+            Note((label.Length == 0 ? "" : label + "  ·  ") + Title(ev) + "   ·   " + choice);
+            var sync = Manager.EventSynchronizer;
+            int before = sync._pendingOptionTasks.Count;
+            progress.Sent = option;
             Send(new OptionIndexChosenMessage { type = OptionIndexType.Event, optionIndex = (uint)index, location = Location });
+            progress.Pending = sync._pendingOptionTasks.Count > before ? sync._pendingOptionTasks[before] : null;
+            progress.Step++;
         }
-        return true;
+        progress.ReadySince = progress.BlockedSince = null;
+        progress.Reported = false;
+        progress.Reason = null;
     }
 
     private static bool Clickable(EventOption option) =>
@@ -97,7 +159,7 @@ internal sealed partial class Team
             var option = options[i];
             bool lethal = !option.IsLocked && option.WillKillPlayer?.Invoke(Bot) == true;
             var view = ctx.AddOption(option, i, lethal);
-            if (!Clickable(option) || lethal) continue;
+            if (i >= EventIndexLimit || !Clickable(option) || lethal) continue;
             view.Legal = true;
             d.Add(Verb.ChooseOption, Seat, GameRef.OfEventOption(option, i));
         }
@@ -119,7 +181,7 @@ internal sealed partial class Team
     private static string OptionTitle(EventOption option)
     {
         try { return Caption.Plain(option.Title.GetFormattedText()); }
-        catch { return option.TextKey.Split('.').Last(); }
+        catch { return option.TextKey?.Split('.').Last() ?? "—"; }
     }
 
     // Capture the winning text before the game replaces the buttons. Publish on

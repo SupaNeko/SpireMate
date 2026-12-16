@@ -1,10 +1,12 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Collections.Concurrent;
 using SpireMate.Neural;
 using System.Threading;
 using System.Threading.Tasks;
 using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Events;
 using SpireHost.Driver;
 using SpireHost.Obs.Encoding;
 using SpireHost.Obs.Vocab;
@@ -35,6 +37,7 @@ internal sealed class Policy : IDisposable
     private readonly Task<(Actor Model, ObsEncoder Encoder)> loading;
     private readonly RunContext episode;
     private Task<int>? inference;
+    private EventOption[]? requestedButtons;
     private bool invalidated;
     private (uint actionId, int floor, int turn, ulong shape) requested;
     private ulong since;
@@ -120,7 +123,12 @@ internal sealed class Policy : IDisposable
                 var done = inference;
                 inference = null;
                 int result = done.GetAwaiter().GetResult();
-                if (!invalidated && key == requested && (uint)result < decision.Actions.Count)
+                // Personal events have no network page number. Mods may replace
+                // the buttons in place without changing the number of actions.
+                bool sameButtons = requestedButtons == null || decision.Context is EventContext current &&
+                    current.Event.CurrentOptions.SequenceEqual(requestedButtons);
+                requestedButtons = null;
+                if (!invalidated && sameButtons && key == requested && (uint)result < decision.Actions.Count)
                 {
                     row = previous = result;
                     failures = 0;
@@ -147,6 +155,7 @@ internal sealed class Policy : IDisposable
             }
             var bytes = encoder.Payload.ToArray();
             requested = key;
+            requestedButtons = (decision.Context as EventContext)?.Event.CurrentOptions.ToArray();
             invalidated = false;
             since = now;
             int seq = sequence, prev = previous;

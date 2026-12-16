@@ -41,6 +41,11 @@ internal static class Lab
         static void Postfix(RunManager __instance, ref RoomType __result)
         {
             var scenario = CommandLineHelper.GetValue("scenario");
+            if (EventProbe.Enabled && __instance.DebugOnlyGetState()!.ActFloor is >= 1 and <= 4)
+            {
+                __result = RoomType.Event;
+                return;
+            }
             if (SmartProbe.Enabled || scenario is "delayed" or "timing" or "gift" or "energy" or "closing" or "relay" or "tutor")
             {
                 __result = RoomType.Monster;
@@ -95,6 +100,16 @@ internal static class Lab
     {
         static void Prefix(RunManager __instance, RoomType roomType, ref AbstractModel? model)
         {
+            if (EventProbe.Enabled && roomType == RoomType.Event)
+            {
+                model = __instance.DebugOnlyGetState()!.ActFloor switch
+                {
+                    1 or 3 => ModelDb.Event<TabletOfTruth>(),
+                    2 or 4 => ModelDb.Event<JungleMazeAdventure>(),
+                    _ => model
+                };
+                return;
+            }
             if (CommandLineHelper.GetValue("scenario") != "special" || roomType != RoomType.Event) return;
             model = __instance.DebugOnlyGetState()!.ActFloor == 1
                 ? ModelDb.Event<JungleMazeAdventure>() : ModelDb.Event<CrystalSphere>();
@@ -347,6 +362,12 @@ internal static class Lab
                     chooser.EmitSignal(OptionButton.SignalName.ItemSelected, idx);
                     Entry.Info($"LAB seat {id} name={Journal.Name(id)} role={model.Id.Entry} choices={chooser.ItemCount} rect={name.GetGlobalRect()}");
                 }
+                if (EventProbe.Enabled)
+                {
+                    var routes = Find<OptionButton>("MateRouteMode");
+                    routes.Select(1);
+                    routes.EmitSignal(OptionButton.SignalName.ItemSelected, 1);
+                }
                 if (ViewerProbe.Recording)
                 {
                     var shared = Find<OptionButton>("MateSharedEventMode");
@@ -380,7 +401,9 @@ internal static class Lab
             return;
         }
         if (rm.NetService?.IsGameLoading == true || run.CurrentRoom == null || rm.IsGameOver) return;
-        if (Journey.Enabled && Journey.HandleOverlay()) return;
+        // A saved event can open a second card picker for the local human.
+        // Complete that prompt before waiting for the event's pending tasks.
+        if ((Journey.Enabled || run.CurrentRoom is EventRoom) && Journey.HandleOverlay()) return;
         var me = LocalContext.GetMe(run);
         if (me == null) return;
         if (entered != run.CurrentRoom)
@@ -469,6 +492,8 @@ internal static class Lab
         {
             var sync = rm.EventSynchronizer;
             var ev = sync.GetEventForPlayer(me);
+            if (EventProbe.Enabled && run.ActFloor == 3 &&
+                sync.Events.Any(e => Lobby.IsBot(e.Owner!.NetId) && !e.IsFinished)) return;
             if (!ev.IsFinished && (ev.CurrentOptions.Count == 0 || sync._pendingOptionTasks.Any(t => !t.IsCompleted))) return;
             if (!ev.IsFinished && ev.CurrentOptions.Count > 0 && !ev.CurrentOptions.All(o => o.IsProceed))
             {
@@ -548,6 +573,7 @@ internal static class Lab
         var map = rm.MapSelectionSynchronizer;
         if (map.GetVote(me) != null) return;
         var point = run.CurrentMapPoint == null ? run.Map.StartingMapPoint :
+            EventProbe.Enabled && run.ActFloor == 3 ? run.CurrentMapPoint.Children.FirstOrDefault() :
             MapTravel.GetTravelablePointsFrom(run, run.CurrentMapPoint).OrderBy(p => p.PointType == MapPointType.Monster ? 0 : 1).FirstOrDefault();
         if (point == null) return;
         var vote = new MapVote { coord = point.coord, mapGenerationCount = map.MapGenerationCount };

@@ -1,5 +1,29 @@
 # 尖塔搭子验证记录
 
+## v0.5.1 地图和事件兼容处理
+
+本轮使用独立测试模组 [EventProbe](../tests/Game/EventProbe.cs)，在游戏内给已有事件替换按钮、改变排列和模拟延迟。实际选择由尖塔搭子提交，投票、消息收发、房间转换和事件结算均由游戏执行。测试没有安装玩家反馈中未指明的第三方地图模组，也未通过异地 Steam 邀请验证。
+
+| 位置 | 测试条件 | 通过条件 |
+| --- | --- | --- |
+| 第 1 层个人事件 | AI 的按钮顺序和房主相反。第二页提前显示，上一页延迟约 1.1 秒才完成。房主的第二个选择对 AI 有致死警告。 | 先匹配正确的效果，结算完再随机选唯一安全的另一个按钮。 |
+| 第 2 层公共事件 | 连续两页投票。第二页真人有两个按钮，AI 只有一个。 | 只投所有席位都能执行的选项，每页收到一次结果。 |
+| 第 3 层个人事件和地图 | 真人暂不操作，等所有 AI 选完。地图提供有效目标，但标准接口返回零个可走节点。 | 每名 AI 独立随机选一次，之后跟随房主在当前地图的有效投票。 |
+| 第 4 层原版公共事件 | 模型开始思考后，替换一个同位置、同效果的按钮，选项总数保持不变。 | 丢弃旧答案并重新推理。各 AI 恢复自主投票，进入第 5 层。 |
+
+校验器逐个对照各端的实际事件效果、角色状态、物品和 F8 日志摘要，检查没有重复选择或丢失页面。初测遇到客机尚未加载起点就收到 AI 票的同步错误。修正后，起点票会等在线客机打开地图或投出自己的起点票。
+
+同一个 Windows x64 完整包通过了下列测试。每组使用临时存档，真人席位由独立测试驱动操作。双端和三端通过本机回环联机，表中的日志数为每端的 F8 记录数。
+
+| 游戏版本 | 地图和事件兼容场景 | 原版流程回归 |
+| --- | --- | --- |
+| 正式版 v0.111.1 | 本地 1 人和 1 名 AI、双端 2 人和 2 名 AI 均到达第 5 层，分别有 14 和 28 条记录。 | 本地通过丛林迷宫和水晶球，双端走完商店、营火、宝箱、事件和战斗，进入第 6 层。两端 34 条记录一致。 |
+| 测试版 v0.115.0 | 本地 1 人和 3 名 AI、三端 3 人和 1 名 AI 均到达第 5 层，分别有 42 和 14 条记录，均包含愚者 AI。 | 本地带 2 名 AI 通过同样的两个事件，双端带愚者走完相同类型的房间，进入第 6 层。两端 30 条记录一致。 |
+
+从兼容场景的第 5 层续局，正式版双端经过战斗进入第 6 层，日志从 28 条增至 63 条。测试版本地在奶酪事件中，模拟真人和 3 名 AI 各从 8 张牌中选了 2 张，进入第 6 层，日志从 42 条增至 57 条。校验器核对了每一条旧记录、搭子名称和出手模式。初次测试遗漏了模拟真人的选牌操作，补齐测试驱动后使用同一份存档和模组复测通过。
+
+离线投票检查共 111 项，包含 41 项兼容处理检查。覆盖房主连续翻页、多个搭子分别跟随、按钮重名、致死判定异常、独立决策超时、共享选项越界、未确认消息和地图重绘。两版离线战斗回归分别为 257 项和 258 项。手动包和工坊目录的 10 个文件逐个比对，六个模型的 SHA-256 与 v0.5.0 一致。
+
 ## v0.5.0 智能配合
 
 使用同一份 Windows x64 安装包检查正式版 v0.111.1（cc1f9462）和测试版 v0.115.0（5b7e59a8）。独立测试驱动在无窗口游戏副本内操作模拟真人，使用临时存档、静音和本机 ENet 回环，关闭 Steam。AI 调用打包的 SpireNet，驱动只观察它的决策和动作。最终验证清单共通过 30 个场景，17 次本地和 13 次模拟联机共启动 44 个游戏进程。没有通过异地 Steam 邀请、真实断网或高延迟验证。
@@ -121,6 +145,24 @@ $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
 .\tests\Run-Lab.ps1 @betaArgs -Mode host -WithClient -Scenario fool -Bot FOOL -Seed FOOLMELODY -Floors 3
 .\tests\Run-Lab.ps1 @betaArgs -Scenario rolls -Bot FOOL -Human NECROBINDER -Mates 3 -Seed MATEROLL -Floors 4
 ```
+
+### 复测地图和事件
+
+沿用上面的 PowerShell 变量。每次使用新的隔离存档，模拟联机走本机回环。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Scenario eventcompat -Bot REGENT -Floors 5
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario eventcompat -Bot SILENT -Mates 2 -Timing mixed -Floors 5
+.\tests\Run-Lab.ps1 @betaArgs -Scenario eventcompat -Bot FOOL -Mates 3 -Timing varied -Floors 5
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -TwoGuests -Scenario eventcompat -Bot FOOL -Timing smart -Floors 5
+~~~
+
+可用第二行和第三行测试生成的编号分别检查双端和本地续局。将下面的占位文字换成对应的 `Lab` 编号。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Mode load -WithClient -ResumeProfile <正式版双端编号> -Mates 2 -Timing mixed -Floors 6
+.\tests\Run-Lab.ps1 @betaArgs -Mode load -ResumeProfile <测试版本地编号> -Mates 3 -Timing varied -Floors 6
+~~~
 
 ### 复测战斗配合
 

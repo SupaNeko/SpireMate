@@ -7,7 +7,7 @@
     <PathMap>$(MSBuildProjectDirectory)=/SpireMate</PathMap>
     <EnableDefaultItems>false</EnableDefaultItems>
     <NoWarn>$(NoWarn);CS0436;CS0618;MSB3277</NoWarn>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
     <AssemblyName Condition="'$(Beta)'=='true'">SpireMateBeta</AssemblyName>
     <OutputPath Condition="'$(Beta)'=='true'">bin/Beta/</OutputPath>
     <IntermediateOutputPath Condition="'$(Beta)'=='true'">obj/Beta/</IntermediateOutputPath>

@@ -60,7 +60,8 @@ internal sealed partial class Team
         {
             room = Run.CurrentRoom;
             if (room != null) Journal.Checkpoint();
-            lastOption = null;
+            eventProgress = null;
+            routeReadySince = null;
             attempted.Clear();
             selecting.Clear();
             extra.Clear();
@@ -92,7 +93,26 @@ internal sealed partial class Team
         if (room is RestSiteRoom && Rest()) return;
         if (room is MerchantRoom && Shop()) return;
 
-        VoteForRoute();
+        VoteForRoute(now);
+    }
+
+    // Personal events have no ballot. Snapshot the local button before it can
+    // clear the page synchronously, and remember it only after a successful call.
+    [HarmonyPatch(typeof(EventSynchronizer), nameof(EventSynchronizer.ChooseLocalOption))]
+    private static class HostEventChoice
+    {
+        static void Prefix(EventSynchronizer __instance, int index, out HostPick? __state)
+        {
+            __state = null;
+            if (active.Length == 0 || __instance != Manager.EventSynchronizer || __instance.IsShared) return;
+            try { __state = CaptureHostPick(__instance.GetLocalEvent(), index); }
+            catch (Exception e) { Entry.Error(e); }
+        }
+
+        static void Postfix(HostPick? __state)
+        {
+            if (__state != null) RememberHostPick(__state);
+        }
     }
 
     [HarmonyPatch(typeof(EventSynchronizer), "ChooseOptionForSharedEvent")]

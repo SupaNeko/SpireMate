@@ -209,6 +209,7 @@ Team EventSeat(VoteMode mode = VoteMode.Independent, bool shared = true)
     sync.Events.Add(new EventModel());
     foreach (var ev in sync.Events)
     {
+        ev.Owner = team.Run.Players[sync.Events.IndexOf(ev)];
         ev.IsShared = shared;
         ev.CurrentOptions.AddRange([new EventOption("Explore"), new EventOption("Retreat")]);
     }
@@ -282,7 +283,7 @@ humanFirst.EventTick();
 Expect(humanFirst.EventVotes.Single().optionIndex == 0 && humanFirst.Manager.EventSynchronizer.HostReads == 0,
     "independent fallback may disagree even after host voted");
 var rules = EventSeat();
-rules.Manager.EventSynchronizer.GetEventForPlayer(rules.Bot).CurrentOptions[1].Relic = "reward";
+rules.Manager.EventSynchronizer.GetEventForPlayer(rules.Bot).CurrentOptions[1].Relic = new EventModel();
 rules.EventTick();
 Expect(rules.EventVotes.Single().optionIndex == 1, "event fallback prefers a relic");
 var filtered = EventSeat();
@@ -322,4 +323,6 @@ personal.Policy = d => d.Actions.Last();
 personal.EventTick();
 Expect(personal.PersonalChoices.Single().optionIndex == 1 && personal.EventVotes.Count == 0 &&
     personal.Manager.EventSynchronizer.HostReads == 0 && !personal.Notes.Single().Contains("公共事件"), "personal choices stay individual");
-Console.WriteLine($"Passed {checks} offline checks ({routeChecks} configuration/map, {checks - routeChecks} event).");
+int original = checks;
+CompatibilityChecks.Run(Make, EventSeat, Expect);
+Console.WriteLine($"Passed {checks} offline checks ({routeChecks} configuration/map, {original - routeChecks} event, {checks - original} compatibility).");

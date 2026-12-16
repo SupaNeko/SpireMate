@@ -36,10 +36,10 @@ internal static partial class LobbyUI
             events.Select(settings.SharedEventOverride is { } mode ? 1 + (int)mode : 0);
             Lock(!canEdit());
             var routeHelp = settings.RouteMode == VoteMode.Independent
-                ? L("每名 AI 独立选择路线，无需等待房主投票。", "Each AI votes for a route without waiting for the host.")
+                ? L("每名 AI 独立选路。读不到可走路线时会跟随房主。", "AI votes independently and follows the host if routes are unavailable.")
                 : L("AI 等房主投票后选择同一路线。", "AI teammates wait and vote for the host's route.");
             var eventHelp = settings.SharedEventMode == VoteMode.Independent
-                ? L("公共事件每一页由各 AI 独立投票，无需等待房主。", "Each AI votes independently on every shared event page.")
+                ? L("原版公共事件独立投票。模组事件会尝试跟随房主，无法跟随时随机投票。", "Independent votes on vanilla events. Modded events try to follow the host, then pick a valid alternative.")
                 : L("公共事件每一页都跟随房主投票。", "Each AI follows the host's vote on every shared event page.");
             title.Text = L("AI 选路", "AI routes");
             if (settings.Problem != null)

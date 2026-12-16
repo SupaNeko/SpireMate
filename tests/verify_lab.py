@@ -24,6 +24,35 @@ def digest(records: list[dict]) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest().upper()[:12]
 
 
+def verify_events(args, host, logs, entries):
+    require(args.floors == 5, "Use the four-event fixture with -Floors 5")
+    seats = set(re.findall(r"Controlling \w+ AI=(\d+).*routes=Independent sharedEvents=Independent", host))
+    require(len(seats) == args.mates, "Independent route and event settings were not applied")
+    pattern = r"LAB event applied floor=(\d+) page=(\d+) player=(\d+) effect=(\d+)"
+    effects = re.findall(pattern, host)
+    require(len(effects) == 5 * (args.humans + args.mates), "Missing or duplicate event callback")
+    for role, log in logs.items():
+        require(sorted(effects) == sorted(re.findall(pattern, log)), f"{role} applied different event effects")
+        require("Event waiting " not in log, f"{role} unresolved event")
+    for seat in seats:
+        actual = [(f, page, effect) for f, page, who, effect in effects if who == seat]
+        require([x[:2] for x in actual] == [("1", "1"), ("1", "2"), ("2", "1"), ("2", "2"), ("3", "1")],
+                f"{seat} skipped or repeated an event page")
+        require([x[2] for x in actual[:4]] == ["0", "1", "0", "0"],
+                f"{seat} incorrect follow, lethal guard or shared event")
+        notes = [n["Text"] for n in entries if str(n["Id"]) == seat]
+        for part, count in (("兼容处理 · 跟随房主", 3), ("兼容处理 · 随机选择", 2),
+                            ("地图兼容 · 跟随房主", 1), ("全队结果", 3)):
+            require(sum(part in t for t in notes) == count, f"{seat} unexpected journal count for {part}")
+        match(rf"Map vote player={seat} .*compatibility=no-standard-route", host)
+        match(rf"LAB event re-evaluated player={seat}\b", host)
+        final = [n["Text"] for n in entries if str(n["Id"]) == seat and n["Floor"] == 4]
+        require(any("公共事件" in t and "自主投票" in t for t in final) and all("兼容" not in t for t in final),
+                "Did not return to independent voting on the next vanilla event")
+    require(host.count("SpireNet Event ") == args.mates, "Unexpected model use on modded or vanilla event")
+    print(f"Verified {len(effects)} event effects per peer, fallback route and restored independent votes")
+
+
 def verify_chests(args, host, logs, entries):
     chests = args.floors - 1
     expected = chests * args.mates
@@ -253,6 +282,8 @@ def check(args):
     require(len(entries) == int(count) and digest(entries) == checksum, "History incomplete at vanilla checkpoint")
     if args.scenario in {"rolls", "early", "shortage", "empty"}:
         verify_chests(args, host, logs, entries)
+    if args.scenario == "eventcompat":
+        verify_events(args, host, logs, entries)
     if "load" in logs:
         initial = match(r"LAB ready to load \d+ history=(\d+) digest=(\w+)", host)
         require(digest(entries[:int(initial[1])]) == initial[2], "Earlier journal was lost during resume")

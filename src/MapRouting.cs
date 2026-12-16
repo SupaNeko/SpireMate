@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
+using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Hooks;
 using MegaCrit.Sts2.Core.Map;
@@ -13,43 +14,72 @@ namespace SpireMate;
 internal sealed partial class Team
 {
     private Task? pendingRouteVote;
+    private ulong? routeReadySince;
+    private int routeGeneration;
 
     // Called after this seat has dealt with its combat rewards, prompts and room actions.
-    private void VoteForRoute()
+    private void VoteForRoute(ulong now)
     {
         var sync = Manager.MapSelectionSynchronizer;
         var source = Run.MapLocation;
         if (generatingMap is { IsCompleted: false } || pendingRouteVote is { IsCompleted: false } ||
             sync._acceptingVotesFromSource != source) return;
         int generation = sync.MapGenerationCount;
+        // The first room has one destination. A slower client can still be
+        // constructing the act and cannot yet receive votes for room zero.
+        if (room is MapRoom && Run.CurrentMapCoord == null && Host.ConnectedPeers.Any(peer =>
+                Run.Players.Any(p => p.NetId == peer.peerId && sync.GetVote(p)?.mapGenerationCount != generation &&
+                    Manager.InputSynchronizer.GetScreenType(p.NetId) != NetScreenType.Map))) return;
         var previous = sync.GetVote(Bot);
         MapVote vote;
         string label;
-        if (routeMode == VoteMode.FollowHost)
-        {
-            if (sync.GetVote(Human) is not { } hostVote || hostVote.mapGenerationCount != generation ||
-                hostVote.Equals(previous)) return;
-            vote = hostVote;
-            label = T("跟随房主", "Follow host");
-        }
-        else
+        MapPoint? point = null;
+        string? reason = null;
+        if (routeMode == VoteMode.Independent)
         {
             if (previous?.mapGenerationCount == generation || !CanVoteIndependently()) return;
-            var point = DecideRoute();
-            if (point == null || source != Run.MapLocation || generation != sync.MapGenerationCount) return;
+            if (routeReadySince == null || routeGeneration != generation)
+            {
+                routeReadySince = now;
+                routeGeneration = generation;
+            }
+            try { point = DecideRoute(now >= routeReadySince + DecisionTimeoutMs, out reason); }
+            catch (System.Exception ex) { reason = "map-error-" + ex.GetType().Name; }
+            if (point == null && reason == null) return;
+        }
+        if (point != null)
+        {
             vote = new MapVote { coord = point.coord, mapGenerationCount = generation };
             label = T("自主投票", "Independent vote");
         }
+        else
+        {
+            // A map mod may replace the outgoing connections with its own UI.
+            // Copy only a live host ballot, never guess a coordinate or go back to start.
+            if (sync.GetVote(Human) is not { } hostVote || hostVote.mapGenerationCount != generation ||
+                hostVote.Equals(previous)) return;
+            vote = hostVote;
+            label = reason == null ? T("跟随房主", "Follow host") :
+                T("地图兼容 · 跟随房主", "Map compatibility · Follow host");
+        }
+        if ((uint)vote.coord.row > byte.MaxValue || (uint)vote.coord.col > byte.MaxValue ||
+            Run.CurrentMapCoord == vote.coord ||
+            source != Run.MapLocation || sync._acceptingVotesFromSource != source ||
+            generation != sync.MapGenerationCount || generatingMap is { IsCompleted: false } ||
+            room != Run.CurrentRoom || !sync.GetVote(Bot).Equals(previous)) return;
+        var destination = Run.Map.GetPoint(vote.coord);
+        if (destination == null || destination.coord != vote.coord) return;
 
         // GameAction can be queued for several ticks before GetVote reflects it.
         var action = new VoteForMapCoordAction(Bot, source, vote);
         Submit(action);
         pendingRouteVote = action.CompletionTask;
-        var destination = Run.Map.GetPoint(vote.coord);
-        string name = destination == null ? "" : RouteName(destination.PointType) + "  ";
+        routeReadySince = null;
+        string name = RouteName(destination.PointType) + "  ";
         Note(label + "  ·  " + name + T($"第 {vote.coord.row + 1} 行 · 第 {vote.coord.col + 1} 列",
             $"Row {vote.coord.row + 1}, column {vote.coord.col + 1}"));
-        Entry.Info($"Map vote player={Bot.NetId} mode={routeMode} from={source} to={vote.coord} generation={generation}");
+        Entry.Info($"Map vote player={Bot.NetId} mode={routeMode} from={source} to={vote.coord} generation={generation}" +
+            (reason == null ? "" : $" compatibility={reason}"));
     }
 
     private bool CanVoteIndependently()
@@ -73,8 +103,9 @@ internal sealed partial class Team
         return true;
     }
 
-    private MapPoint? DecideRoute()
+    private MapPoint? DecideRoute(bool timedOut, out string? reason)
     {
+        reason = null;
         var map = Run.Map;
         var ctx = new MapContext { Map = map };
         var points = ctx.Travelable;
@@ -90,10 +121,11 @@ internal sealed partial class Team
             points.Add(map.BossMapPoint);
         else if (map.GetPoint(current) is { } from)
             points.AddRange(MapTravel.GetTravelablePointsFrom(Run, from));
-        else
-            points.Add(map.StartingMapPoint);
-
-        if (points.Count == 0) return null;
+        if (points.Count == 0 || points.Any(p => map.GetPoint(p.coord) == null))
+        {
+            reason = "no-standard-route";
+            return null;
+        }
         if (points.Count == 1) return points[0];
         points.Sort((a, b) => a.coord.row != b.coord.row
             ? a.coord.row.CompareTo(b.coord.row) : a.coord.col.CompareTo(b.coord.col));
@@ -103,6 +135,11 @@ internal sealed partial class Team
         var decision = new Decision(DecisionKind.Map, null, Seat, context: ctx);
         foreach (var point in points)
             decision.Add(Verb.Travel, Seat, GameRef.OfMapPoint(point));
+        if (timedOut)
+        {
+            reason = "timeout";
+            return null;
+        }
         if (!Query(decision, out var pick)) return null;
         if (pick is { Verb: Verb.Travel } && pick.Value.Source.Object is MapPoint selected && points.Contains(selected))
             return selected;

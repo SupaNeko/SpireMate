@@ -77,7 +77,8 @@ internal sealed partial class Team
             prompt ??= pending.Value;
             if (prompt == null)
             {
-                Entry.Info($"Unidentified prompt {choiceId}");
+                Entry.Info($"Unidentified prompt {choiceId} player={player.NetId} " +
+                    $"room={team.Run.CurrentRoom?.GetType().FullName} model={team.Run.CurrentRoom?.ModelId}");
                 return;
             }
             team.answers.Enqueue((choiceId, prompt));
