@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
@@ -19,6 +20,7 @@ internal sealed partial class Team
     private const int PlayLimit = 55;
     private int plays;
     private CombatState? combat;
+    private SmartClock smartClock = new();
 
     private void Combat(ulong now)
     {
@@ -33,31 +35,33 @@ internal sealed partial class Team
         // even if a human is mid-play and needs the bot to finish an effect.
         // Check on every decision so a human can undo while we are thinking.
         var cm = CombatManager.Instance;
-        if ((timing != CombatTiming.Immediate && cm.IsPaused) ||
+        if (((timing != CombatTiming.Immediate || joint != null) && cm.IsPaused) ||
             (timing == CombatTiming.AfterHumans && HumanTurns.Read(Run, Manager, cm).Waiting))
         {
             policy?.InvalidateCombatDecision();
             nextThink = now + 80;
             return;
         }
-        var slot = Run.GetPlayerSlotIndex(Bot);
-        decision.Reset(DecisionKind.Combat, null, slot, context: context);
-        if (CombatDecision.Enumerate(cm, Manager, Bot, context, decision) != NotReady.Ready) return;
-        if (turn != pcs.TurnNumber || context.State != combat)
+        if (joint != null)
         {
-            turn = pcs.TurnNumber;
-            combat = context.State;
-            plays = 0;
+            joint.Offer(this);
+            nextThink = now + 70;
+            return;
         }
+        if (!PrepareSeat(cm, pcs)) return;
         if (timing == CombatTiming.Smart)
         {
             SmartWait wait = SmartWait.None;
             try
             {
                 if (plays < PlayLimit) wait = SmartTiming.Read(cm, Manager, Bot, context, decision.Actions);
+                if (wait == SmartWait.Human &&
+                    !smartClock.Waiting(context.State, SmartClock.HumanPlays(cm, context.State), now))
+                    wait = SmartWait.None;
             }
             catch (Exception e)
             {
+                wait = SmartWait.None;
                 // Optional timing must not strand this seat on a broken mod hook.
                 Entry.Info($"Turn {turn} skipping smart timing ({e.GetType().Name})");
             }
@@ -69,18 +73,48 @@ internal sealed partial class Team
                 return;
             }
         }
-        decision.SealForTest(allowAbandon: false);
         int row = -1;
         if (plays < PlayLimit && policy != null && !policy.TryChoose(decision, turn, now, out row))
         {
             nextThink = now + 70;
             return;
         }
-        var need = row < 0 ? DefenseGap() : 0;
-        var action = row >= 0 ? decision.Actions[row] : decision.Actions.OrderByDescending(a => Score(a, need)).First();
-        if (row >= 0) Entry.Info($"SpireNet {action}");
+        ExecuteSeat(pcs, row, now);
+    }
+
+    private bool PrepareSeat(CombatManager cm, PlayerCombatState pcs)
+    {
+        int slot = Run.GetPlayerSlotIndex(Bot);
+        decision.Reset(DecisionKind.Combat, null, slot, context: context);
+        if (CombatDecision.Enumerate(cm, Manager, Bot, context, decision) != NotReady.Ready) return false;
+        if (turn != pcs.TurnNumber || context.State != combat)
+        {
+            turn = pcs.TurnNumber;
+            combat = context.State;
+            plays = 0;
+        }
+        decision.SealForTest(allowAbandon: false);
+        return true;
+    }
+
+    // Both inference paths finish here with a fresh personal offer. In
+    // particular the undo baseline must never include cards of other seats.
+    private void ExecuteSeat(PlayerCombatState pcs, int row, ulong now)
+    {
+        LegalAction action;
         if (plays >= PlayLimit) action = decision.Actions.First(a => a.Verb == Verb.EndTurn);
-        if (action.Seat != slot) throw new InvalidOperationException("Invalid decision seat");
+        else if (row >= 0)
+        {
+            action = decision.Actions[row];
+            Entry.Info($"SpireNet {action}");
+        }
+        else
+        {
+            int need = DefenseGap();
+            action = decision.Actions.OrderByDescending(a => Score(a, need)).First();
+        }
+        if (action.Seat != Run.GetPlayerSlotIndex(Bot) || !Lobby.IsBot(Bot.NetId))
+            throw new InvalidOperationException("Invalid decision seat");
         var target = action.Target.Object as Creature;
         nextThink = now + 480;
         switch (action.Verb)

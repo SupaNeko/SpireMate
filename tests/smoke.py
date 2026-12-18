@@ -24,7 +24,10 @@ def check(dist: Path):
                    "SpireMateBeta.dll": digest(ROOT / "bin/Beta/net9.0/SpireMateBeta.dll"),
                    "SpireMate.json": digest(manifest),
                    "NOTICE.txt": hashlib.sha256(notice().encode()).hexdigest()})
-    if (dist / "SHA256SUMS.txt").read_text("ascii").split() != [digest(dist / filename), filename]:
+    checksum = dist / (filename + ".sha256")
+    if not checksum.exists():
+        checksum = dist / "SHA256SUMS.txt"
+    if checksum.read_text("ascii").split() != [digest(dist / filename), filename]:
         raise ValueError("Archive digest mismatch")
     if {p.relative_to(content).as_posix() for p in content.rglob("*") if p.is_file()} != expected:
         raise ValueError("Unexpected Workshop content")

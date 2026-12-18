@@ -42,7 +42,7 @@ namespace SpireHost.Driver
     public readonly record struct LegalAction(Verb Verb, int Seat, GameRef Source, GameRef Target);
     public sealed class Decision
     {
-        public int ActingSeat { get; private set; }
+        public int ActingSeat { get; set; }
         public List<LegalAction> Actions { get; } = new();
         public bool Sealed { get; private set; }
         public void Reset(DecisionKind kind, object? source, int seat, CombatContext context)
@@ -92,11 +92,19 @@ namespace SpireMate
     }
     internal sealed class Policy
     {
+        public Func<List<LegalAction>, float[]?> Rank = a => a.Select(_ => 0f).ToArray();
         public Func<List<LegalAction>, int> Choose = actions => actions.FindIndex(a => a.Verb == Verb.EndTurn);
         public bool Busy;
         public int Calls;
         public int Invalidations;
         public void InvalidateCombatDecision() { if (Busy) Invalidations++; }
+        public bool TryScores(Decision d, int turn, ulong now, out float[]? scores)
+        {
+            if (!d.Sealed) throw new Exception("Unsealed joint decision");
+            Calls++;
+            scores = Busy ? null : Rank(d.Actions);
+            return !Busy;
+        }
         public bool TryChoose(Decision d, int turn, ulong now, out int row)
         {
             if (!d.Sealed || d.Actions.Any(a => a.Seat != d.ActingSeat))
@@ -160,6 +168,20 @@ namespace SpireMate
             if (time < nextThink) return;
             nextThink = time + 220;
             Combat(time);
+        }
+        public static Policy Universal(params Team[] bots)
+        {
+            var model = new Policy();
+            var group = new JointCombat(model);
+            var clock = new SmartClock();
+            foreach (var bot in bots) (bot.joint, bot.smartClock) = (group, clock);
+            return model;
+        }
+        public static void StepTogether(ulong elapsed, params Team[] bots)
+        {
+            foreach (var bot in bots) bot.Tick(elapsed);
+            var lead = bots[0];
+            lead.joint!.Step(bots, lead.Manager, lead.Run.Players[0].NetId, lead.time);
         }
         private static string T(string zh, string en) => zh;
         private static string Title(AbstractModel model) => model.Entry;

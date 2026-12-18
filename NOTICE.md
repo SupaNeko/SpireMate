@@ -22,6 +22,11 @@ Thank you to **YuuLuo** for the work that made these AI teammates possible.
   [v2.1 release](https://github.com/YuuLuo/spirenet/releases/tag/v2.1).
   Source weight digests are recorded in [engine/models.sha256](engine/models.sha256).
   See [vendor/LICENSE-SpireNet.txt](vendor/LICENSE-SpireNet.txt).
+- [SpireNet-Universal](https://github.com/plebrother/spirenet-universal/tree/e32322687cc969b0a8e936cfa22da56ff1fc947a)
+  © 2026 plebrother and YuuLuo, MIT. The optional team policy uses plebrother's
+  six-character checkpoint `UNIVERSAL-distill-u3734-291M-ema.pt`, fine-tuned
+  and distilled from YuuLuo's SpireNet v2.1 weights.
+  See [vendor/LICENSE-SpireNet-Universal.txt](vendor/LICENSE-SpireNet-Universal.txt).
 
 SpireMate adapts this work for multiplayer seats and implements a managed CPU
 inference port. The build converts the policies to compiled C# methods and
@@ -30,4 +35,5 @@ includes the transformed weights and the full license texts in NOTICE.txt.
 Python, PyTorch and NumPy are developer tools only. None ship with the mod.
 
 本项目由 SupaNeko 与贡献者独立开发。感谢 YuuLuo 开源 SpireAdvisor 与
-SpireNet 以及六个职业的预训练模型。上游作者和游戏开发商均未参与本模组的发布。
+SpireNet 以及六个职业的预训练模型，感谢 plebrother 训练并开源 SpireNet-Universal
+多人模型。上游作者和游戏开发商均未参与本模组的发布。

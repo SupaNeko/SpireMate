@@ -326,7 +326,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--models", type=Path, default=ENGINE/"models")
     p.add_argument("--out", type=Path, default=ROOT/".work"/"neural")
-    p.add_argument("--role", choices=("IRONCLAD", "SILENT", "DEFECT", "NECROBINDER", "REGENT", "FOOL"))
+    p.add_argument("--role", choices=("IRONCLAD", "SILENT", "DEFECT", "NECROBINDER", "REGENT", "FOOL", "UNIVERSAL"))
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
@@ -350,7 +350,12 @@ def main():
             jit = trace(model)
             cs, weights = generate(jit, role)
             target = args.out/(role + ".safetensors")
-            meta = dict(format="SpireMate.1", role=role, source_sha256=digest, flags=model.reset_flags,
+            # Use Universal's original training flags, without the additional
+            # calculator flags enabled by the solo advisor.
+            flags = model.ckpt_reset_flags if role == "UNIVERSAL" else model.reset_flags
+            if role == "UNIVERSAL" and flags != 15131:
+                raise ValueError("Unexpected Universal observation flags")
+            meta = dict(format="SpireMate.1", role=role, source_sha256=digest, flags=flags,
                         vocab=model.vocab.hash, catalog=model.catalog.hash)
             write_data(target, meta, weights)
             checksum = hashlib.sha256(target.read_bytes()).hexdigest()

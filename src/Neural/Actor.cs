@@ -24,6 +24,7 @@ internal sealed class Actor
         Role = role;
         switch (role)
         {
+            case "UNIVERSAL": run = Net_UNIVERSAL.Run; checksum = Net_UNIVERSAL.Sha256; break;
             case "IRONCLAD": run = Net_IRONCLAD.Run; checksum = Net_IRONCLAD.Sha256; break;
             case "SILENT": run = Net_SILENT.Run; checksum = Net_SILENT.Sha256; break;
             case "DEFECT": run = Net_DEFECT.Run; checksum = Net_DEFECT.Sha256; break;

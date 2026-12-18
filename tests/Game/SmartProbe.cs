@@ -16,7 +16,7 @@ namespace SpireMate;
 internal static class SmartProbe
 {
     private static string? Scenario => CommandLineHelper.GetValue("scenario");
-    internal static bool Enabled => Scenario is "boost" or "vuln" or "combo" or "miss" or "plain" or "priority" or "lateboost" or "retake";
+    internal static bool Enabled => Scenario is "boost" or "vuln" or "combo" or "miss" or "plain" or "priority" or "lateboost" or "retake" or "wait" or "replan";
     private static ulong Donor => Scenario is "lateboost" or "retake" ? 1UL : CommandLineHelper.GetValue("humans") switch
     {
         "2" => 1001, "3" => 1002, _ => 1
@@ -85,6 +85,11 @@ internal static class SmartProbe
             return true;
         }
         if (me.PlayerCombatState!.TurnNumber != 1) return false;
+        if (Scenario == "wait")
+        {
+            if (until == 0) until = now + 7900;
+            return now < until;
+        }
         if (until == 0) until = now + 3400;
         if (me.NetId != Donor) return now < until + 4400; // Unrelated human remains active.
         if (now < until) return true;
@@ -102,7 +107,7 @@ internal static class SmartProbe
             (weaker ? c is BeamCell : Scenario == "vuln" ? c is Bash : c is Flanking) &&
             c.CanPlay() && c.IsValidTarget(target));
         step = weaker ? 1 : 2;
-        until = now + (weaker ? 1800UL : 3500UL);
+        until = now + (weaker ? 1800UL : Scenario == "replan" ? 7400UL : 3500UL);
         Entry.Info($"LAB human boost {card.Id.Entry} source={me.NetId}");
         rm.ActionQueueSynchronizer.RequestEnqueue(new PlayCardAction(card, target));
         return true;

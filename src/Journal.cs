@@ -64,12 +64,15 @@ public struct SpireMateNotice : INetMessage
     }
 }
 
+// One host setting per lobby/run. Numeric order matches the lobby selector.
+internal enum RunModel { Classic, Universal }
+
 internal static class Journal
 {
-    internal const byte Nick = 1, Adventure = 2, Battle = 3, Mode = 4, Timing = 5, Waiting = 6;
+    internal const byte Nick = 1, Adventure = 2, Battle = 3, Mode = 4, Timing = 5, Waiting = 6, ModelChoice = 7;
     internal record Note(uint Number, ulong Id, byte Kind, int Floor, int Turn, string Text);
     private sealed record Snapshot(Dictionary<ulong, string> Names, List<Note> Records,
-        ulong[]? AfterHumans = null, ulong[]? Smart = null);
+        ulong[]? AfterHumans = null, ulong[]? Smart = null, string? Model = null);
     private static readonly Dictionary<ulong, string> names = new();
     // Host-edited lobby settings. Only clients register the notice receiver,
     // where these values are a read-only mirror for the inspector.
@@ -84,6 +87,7 @@ internal static class Journal
     private static uint sequence;
     private static uint? savedSequence;
     internal static int Revision { get; private set; }
+    internal static RunModel Model { get; private set; }
     internal static IEnumerable<Note> Lines => history.Values;
     internal static string Name(ulong id) => names.GetValueOrDefault(id, "SpireMate " + (id - Lobby.BotId + 1));
     internal static string Engine(ulong id) => engines.GetValueOrDefault(id, "Loading");
@@ -107,6 +111,7 @@ internal static class Journal
     {
         if (ReferenceEquals(net, service)) return;
         service = net;
+        Model = RunModel.Classic;
         history.Clear();
         names.Clear();
         timings.Clear();
@@ -134,6 +139,11 @@ internal static class Journal
             if (clean.Length == 0) return;
             names[n.Id] = clean;
             RefreshPlates(n.Id);
+        }
+        else if (n.Kind == ModelChoice && n.Id == Lobby.BotId && n.Text is "Classic" or "Universal")
+        {
+            Model = n.Text == "Universal" ? RunModel.Universal : RunModel.Classic;
+            savedSequence = null;
         }
         else if (n.Kind == Mode) engines[n.Id] = n.Text;
         else if (n.Kind == Timing && n.Text is "after" or "smart" or "now")
@@ -166,6 +176,18 @@ internal static class Journal
             if (host.IsConnected && host.NetHost is not CouchHost) host.SendMessage(Wire(n));
         }
         catch (Exception e) { Entry.Error(e); }
+    }
+
+    // The existing notice envelope needs a slot. Slot zero is only an address
+    // for this run-wide message, even when the first bot was removed.
+    private static Note ModelNote(RunModel model) => new(0, Lobby.BotId, ModelChoice, 0, 0, model.ToString());
+
+    internal static void SetModel(StartRunLobby lobby, RunModel model)
+    {
+        if (!Lobby.CanEdit(lobby) || lobby.NetService is not NetHostGameService host || service != host ||
+            file != null || !Lobby.HasBot(lobby) || model is not (RunModel.Classic or RunModel.Universal) ||
+            Model == model) return;
+        Publish(host, ModelNote(model));
     }
 
     internal static void NewSeat(NetHostGameService host, ulong id)
@@ -244,6 +266,7 @@ internal static class Journal
         static void Postfix(NetHostGameService __instance, ulong peerId)
         {
             if (__instance != service || Lobby.IsBot(peerId)) return;
+            __instance.SendMessage(Wire(ModelNote(Model)), peerId);
             foreach (var (id, name) in names) __instance.SendMessage(Wire(new Note(0, id, Nick, 0, 0, name)), peerId);
             foreach (var (id, timing) in timings) __instance.SendMessage(Wire(TimingNote(id, timing)), peerId);
             foreach (var (id, wait) in waits) __instance.SendMessage(Wire(WaitNote(id, wait)), peerId);
@@ -289,9 +312,11 @@ internal static class Journal
     internal static void Open(RunManager rm, RunState state)
     {
         Bind(rm.NetService);
-        if (rm.NetService is not NetHostGameService) return;
+        if (rm.NetService is not NetHostGameService host) return;
         file = FileFor(rm._startTime, state.Rng.StringSeed);
         savedSequence = null;
+        Publish(host, ModelNote(Model));
+        Checkpoint();
     }
 
     internal static void Load(NetHostGameService host, SerializableRun run)
@@ -303,6 +328,8 @@ internal static class Journal
             if (File.Exists(file) && new FileInfo(file).Length < 16000000 &&
                 JsonSerializer.Deserialize<Snapshot>(File.ReadAllText(file)) is { } save)
             {
+                // v0.5.1 and earlier saves used the character-specific models.
+                Model = save.Model == "Universal" ? RunModel.Universal : RunModel.Classic;
                 foreach (var (id, name) in save.Names) Accept(new Note(0, id, Nick, 0, 0, name));
                 foreach (var seat in run.Players.Where(p => Lobby.IsBot(p.NetId)))
                 {
@@ -339,7 +366,7 @@ internal static class Journal
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             ulong[] WithTiming(CombatTiming timing) => timings.Where(p => p.Value == timing).Select(p => p.Key).Order().ToArray();
             var json = JsonSerializer.Serialize(new Snapshot(names, history.Values.ToList(),
-                WithTiming(CombatTiming.AfterHumans), WithTiming(CombatTiming.Smart)));
+                WithTiming(CombatTiming.AfterHumans), WithTiming(CombatTiming.Smart), Model.ToString()));
             File.WriteAllText(file + ".tmp", json);
             File.Move(file + ".tmp", file, true);
             savedSequence = sequence;

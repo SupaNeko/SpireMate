@@ -1,4 +1,4 @@
-// Single-seat specialization of spire/tokenize.py from YuuLuo (MIT).
+// Single-frame port of spire/tokenize.py from YuuLuo (MIT), one to four seats.
 // An encoded observation is immutable once it leaves the Godot main thread.
 using System;
 using System.Collections.Generic;
@@ -30,6 +30,7 @@ internal sealed partial class Observation
     {
         (columns, structured, potionBan, rewardBan) = net.Role switch
         {
+            "UNIVERSAL" => (Layout_UNIVERSAL.Columns, Layout_UNIVERSAL.Struct != 0, Layout_UNIVERSAL.PotionBan != 0, Layout_UNIVERSAL.RewardBan != 0),
             "SILENT" => (Layout_SILENT.Columns, Layout_SILENT.Struct != 0, Layout_SILENT.PotionBan != 0, Layout_SILENT.RewardBan != 0),
             "DEFECT" => (Layout_DEFECT.Columns, Layout_DEFECT.Struct != 0, Layout_DEFECT.PotionBan != 0, Layout_DEFECT.RewardBan != 0),
             "NECROBINDER" => (Layout_NECROBINDER.Columns, Layout_NECROBINDER.Struct != 0, Layout_NECROBINDER.PotionBan != 0, Layout_NECROBINDER.RewardBan != 0),
@@ -44,6 +45,7 @@ internal sealed partial class Observation
             words[8] is < 16 or > 27 || words[9]!=64)
             throw new InvalidDataException("Invalid SpireNet observation");
         global = words.Slice(16,64).ToArray();
+        if (global[2] is < 1 or > 4) throw new InvalidDataException("Unsupported team size");
         episode = words[5];
         Array.Fill(tables, Array.Empty<int[]>());
         int pos = 160;

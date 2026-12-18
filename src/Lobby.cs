@@ -111,7 +111,7 @@ internal static class Lobby
     internal static void Add(StartRunLobby lobby, CharacterModel character)
     {
         if (!Supports(character) || !CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
-            lobby.Players.Count >= lobby._maxPlayers) return;
+            lobby.Players.Count >= Math.Min(lobby._maxPlayers, 4)) return;
         var id = Enumerable.Range(0, Capacity).Select(i => BotId + (ulong)i)
             .FirstOrDefault(x => !lobby.Players.Any(p => p.id == x));
         if (id == 0) return;

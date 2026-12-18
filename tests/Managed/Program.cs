@@ -13,7 +13,8 @@ static T Read(BinaryReader r)
 
 int tested = 0, bad = 0;
 int limit = int.Parse(Environment.GetEnvironmentVariable("CASE_LIMIT") ?? "99999");
-foreach (var d in Directory.EnumerateDirectories(".work/cases").Order())
+string caseDir = Environment.GetEnvironmentVariable("SPIREMATE_CASE_DIR") ?? ".work/cases";
+foreach (var d in Directory.EnumerateDirectories(caseDir).Order())
 {
     string role = Path.GetFileName(d);
     if (args.Length > 0 && !args.Contains(role)) continue;

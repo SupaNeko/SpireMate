@@ -14,6 +14,32 @@ internal static partial class LobbyUI
     private static StartRunLobby? editing;
     private static Action? commit;
 
+    private static string ModelTitle(RunModel model) => model == RunModel.Universal
+        ? L("团队 Universal", "Universal") : L("经典 SpireNet", "Classic");
+
+    private static OptionButton ModelPicker(Control row, NCharacterSelectScreen screen, StartRunLobby lobby)
+    {
+        Ui.Text(row, L("本局模型", "Run model"), 18);
+        var picker = new OptionButton
+        {
+            Name = "MateModel", CustomMinimumSize = new(193, 42),
+            TooltipText = L("全队共用，准备后锁定，续局沿用。\n经典 SpireNet 使用各职业的独立模型。\n团队 Universal 根据全队手牌和场面决定 AI 的行动顺序。",
+                "One model for all AI. Locked when ready and restored on resume.\nClassic uses a specialist for each character.\nUniversal uses the entire team's hands and board to coordinate AI actions.")
+        }.Into(row);
+        Ui.Style(picker, true, 18);
+        picker.GetPopup().AddThemeFontOverride("font", Ui.Font);
+        picker.GetPopup().AddThemeFontSizeOverride("font_size", 18);
+        picker.AddItem(ModelTitle(RunModel.Classic));
+        picker.AddItem(ModelTitle(RunModel.Universal));
+        picker.Select((int)Journal.Model);
+        picker.ItemSelected += index =>
+        {
+            if (screen.Lobby == lobby && index is 0 or 1) Journal.SetModel(lobby, (RunModel)index);
+            picker.Select((int)Journal.Model);
+        };
+        return picker;
+    }
+
     [HarmonyPatch(typeof(StartRunLobby), nameof(StartRunLobby.SetReady))]
     private static class BeforeReady
     {
@@ -33,6 +59,7 @@ internal static partial class LobbyUI
         var count = Ui.Text(head, "", 19, Ui.White, true);
         count.CustomMinimumSize = new(215, 0);
         var preferences = Ui.Row(head, 12);
+        var modelPicker = ModelPicker(preferences, screen, lobby);
         var lockVotes = VotePickers(preferences, () => screen.Lobby == lobby && Lobby.CanEdit(lobby));
         var list = Ui.Column(content);
         bool open = local;
@@ -54,10 +81,13 @@ internal static partial class LobbyUI
             var bots = lobby.Players.Where(p => Lobby.IsBot(p.id)).OrderBy(p => p.slotId).ToArray();
             var key = string.Join(",", bots.Select(b => $"{b.id}/{b.character.Id.Entry}"));
             bool ready = !Lobby.CanEdit(lobby);
-            bool full = lobby.Players.Count >= lobby._maxPlayers || bots.Length >= Lobby.Capacity;
-            count.Text = L($"AI 队友  {bots.Length}    ·    队伍 {lobby.Players.Count}/{lobby._maxPlayers}",
-                $"AI  {bots.Length}    ·    Party {lobby.Players.Count}/{lobby._maxPlayers}");
+            int limit = Math.Min(lobby._maxPlayers, 4);
+            bool full = lobby.Players.Count >= limit || bots.Length >= Lobby.Capacity;
+            count.Text = L($"AI 队友  {bots.Length}    ·    队伍 {lobby.Players.Count}/{limit}",
+                $"AI  {bots.Length}    ·    Party {lobby.Players.Count}/{limit}");
             preferences.Visible = bots.Length > 0;
+            modelPicker.Disabled = ready;
+            if (modelPicker.Selected != (int)Journal.Model) modelPicker.Select((int)Journal.Model);
             lockVotes(ready);
             add!.Disabled = ready || full;
             add.Text = full ? L("已满员", "Full") : L("＋ 添加搭子", "+ Add AI");
@@ -113,8 +143,8 @@ internal static partial class LobbyUI
                 var timing = new OptionButton
                 {
                     Name = "MateTiming" + number, CustomMinimumSize = new(168, 42), Disabled = locked,
-                    TooltipText = L("AI 先打 · 与真人同时行动。\nAI 后打 · 等所有真人结束回合。\n智能配合 · 自己能辅助时优先行动。真人牌组有增伤牌时，等增伤生效或相关真人结束回合。\n只调整行动时机，出什么牌由 AI 决定。",
-                        "Act now · Play alongside humans.\nAfter humans · Wait for all active humans to end their turn.\nSmart · Give playable support priority. Wait for a damage boost in a human deck or for that human to finish.\nThe AI still picks every action.")
+                    TooltipText = L("AI 先打 · 与真人同时行动。\nAI 后打 · 等所有真人结束回合。\n智能配合 · 根据真人可出的手牌和场面，最多等 5 秒。真人出牌后重新判断。\n三种模式都由 AI 自己决定出什么牌。",
+                        "Act now · Play alongside humans.\nAfter humans · Wait for all active humans to finish.\nSmart · Consider playable human cards and the board. Wait up to 5s and reassess after a human play.\nThe AI chooses every action.")
                 }.Into(row);
                 Ui.Style(timing, size: 18);
                 timing.GetPopup().AddThemeFontOverride("font", Ui.Font);

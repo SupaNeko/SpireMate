@@ -62,9 +62,13 @@ public static class Harness
     [HarmonyPatch(typeof(Policy), "Predict")]
     static class Observe
     {
-        static void Prefix(byte[] frame, int seq, int prev, string ___role)
+        static void Prefix(Policy __instance, byte[] frame, int seq, int prev, string ___role)
         {
             if (Environment.GetEnvironmentVariable("SPIREMATE_FRAME_DIR") is not { Length: > 0 } path) return;
+            // The combat coordinator and every seat have independent cycle
+            // memories, even when they all use the same checkpoint.
+            if (___role == "UNIVERSAL")
+                path = Path.Combine(path, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(__instance).ToString("x8"));
             Directory.CreateDirectory(path);
             File.WriteAllBytes(Path.Combine(path, $"{___role}_{seq:D4}_{prev}.frame"), frame);
         }

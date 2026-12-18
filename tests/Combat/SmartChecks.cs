@@ -1,9 +1,9 @@
 internal static class SmartChecks
 {
-    private static CardModel InDeck(Player p, string id, int upgrade = 0)
+    private static CardModel InHand(Player p, string id, int upgrade = 0)
     {
         var card = new CardModel(p, id) { CurrentUpgradeLevel = upgrade };
-        p.Deck.Cards.Add(card);
+        p.PlayerCombatState!.Hand.Cards.Add(card);
         return card;
     }
 
@@ -11,7 +11,7 @@ internal static class SmartChecks
     {
         var t = new Team(smart: true);
         t.Give(key: "STRIKE_IRONCLAD");
-        if (human != null) InDeck(t.Run.Players[0], human, upgrade);
+        if (human != null) InHand(t.Run.Players[0], human, upgrade);
         return t;
     }
 
@@ -40,17 +40,20 @@ internal static class SmartChecks
 
         var t = Attacker();
         var human = t.Run.Players[0];
-        human.PlayerCombatState!.Hand.Cards.Add(new(human, "KNOCKDOWN"));
+        human.Deck.Cards.Add(new(human, "KNOCKDOWN"));
         t.Tick();
-        expect(t.Sent.Count == 1, "a private hand never causes a wait");
+        expect(t.Sent.Count == 1, "undrawn cards never cause a wait");
         t = Attacker("KNOCKDOWN");
         human = t.Run.Players[0];
         t.Tick();
-        Held(t, SmartWait.Human, "deck only, no hand knowledge needed");
-        human.PlayerCombatState!.Hand.Cards.Add(new(human, "KNOCKDOWN") { Enabled = false });
+        Held(t, SmartWait.Human, "generated playable support in hand");
+        human.PlayerCombatState!.Hand.Cards[0].EnergyCost.Cost = 1;
         human.PlayerCombatState.Energy = 0;
         t.Tick();
-        Held(t, SmartWait.Human, "a private hand or its playability cannot change the prediction");
+        expect(t.Sent.Count == 1 && t.Wait == SmartWait.None, "unaffordable human support releases the gate");
+        t = Attacker("KNOCKDOWN");
+        human = t.Run.Players[0];
+        t.Tick();
         t.Phase.PlayersReadyToEndTurn.Add(human);
         t.Tick();
         expect(t.Wait == SmartWait.None && t.policy!.Calls == 1, "irrelevant other human is not a dependency");
@@ -60,7 +63,7 @@ internal static class SmartChecks
         {
             t = Attacker(id);
             t.Tick();
-            Held(t, SmartWait.Human, "public support " + id);
+            Held(t, SmartWait.Human, "playable support " + id);
         }
         foreach (string id in new[] { "BULLY", "DISMANTLE", "VICIOUS", "MOLTEN_FIST", "NAIL", "UPROOT",
             "LIFT", "ENERGY_SURGE", "TUTOR", "THE_BALL", "OTHER_MOD.BASH", "UNKNOWN" })
@@ -141,20 +144,28 @@ internal static class SmartChecks
 
         t = Attacker("BASH");
         human = t.Run.Players[0];
-        var duplicate = InDeck(human, "BASH");
-        var used = new CardModel(human, "BASH") { DeckVersion = human.Deck.Cards[0] };
-        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, used)));
-        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, used)));
-        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, new(human, "BASH"))));
-        var next = new CardModel(human, "BASH") { DeckVersion = duplicate };
-        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, next), false));
+        var used = InHand(human, "BASH");
         t.Tick();
-        Held(t, SmartWait.Human, "a replay and a previous turn do not consume a second copy");
-        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, next)));
-        t.Tick();
-        expect(t.Sent.Count == 1, "public spent copies, even if artifact prevented debuff");
+        t.Tick(4800);
+        Held(t, SmartWait.Human, "first wait within five seconds");
+        human.PlayerCombatState!.Hand.Cards.Remove(used);
+        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, used)));
+        t.Tick(200);
+        Held(t, SmartWait.Human, "a completed human play starts one new window if another card remains");
+        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(t.Bot, t.Pcs.Hand.Cards[0])));
+        t.Cm.History.Entries.Add(new CardPlayFinishedEntry(new(human, used), false));
+        t.Manager.ActionQueueSet.NextActionId++;
+        t.Tick(4840);
+        Held(t, SmartWait.Human, "new window remains bounded");
+        t.Tick(160);
+        expect(t.Sent.Count == 1, "AI plays, old plays and queue revisions cannot extend the wait");
         t = Attacker("BASH");
-        InDeck(t.Run.Players[2], "FLANKING");
+        t.Tick();
+        t.Run.Players[0].PlayerCombatState!.Hand.Cards.Clear();
+        t.Tick();
+        expect(t.Sent.Count == 1, "immediate release after last opportunity leaves hand");
+        t = Attacker("BASH");
+        InHand(t.Run.Players[2], "FLANKING");
         Apply(t, "VULNERABLE_POWER");
         t.Tick();
         Held(t, SmartWait.Human, "second human can provide a stronger effect");
@@ -204,7 +215,7 @@ internal static class SmartChecks
         Held(t, SmartWait.Human, "no valid ally for a targeted support");
         t.Run.Players[0].Creature.Hittable = true;
         t.Tick();
-        expect(t.Sent.Count == 1, "legal defensive support has priority over hidden draws");
+        expect(t.Sent.Count == 1, "legal defensive support has priority over human support");
 
         Orders(expect);
         Recheck(expect);

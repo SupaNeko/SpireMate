@@ -13,7 +13,7 @@ using SpireHost.Obs.Vocab;
 
 namespace SpireMate;
 
-// Only immutable observations and per-seat inference state leave the main thread.
+// Only immutable observations and private inference state leave the main thread.
 // The host loads ordinary numeric weights from this mod's directory. No subprocess.
 internal sealed class Policy : IDisposable
 {
@@ -36,7 +36,7 @@ internal sealed class Policy : IDisposable
     private readonly Observation.CycleMemory memory = new();
     private readonly Task<(Actor Model, ObsEncoder Encoder)> loading;
     private readonly RunContext episode;
-    private Task<int>? inference;
+    private Task<float[]>? inference;
     private EventOption[]? requestedButtons;
     private bool invalidated;
     private (uint actionId, int floor, int turn, ulong shape) requested;
@@ -52,9 +52,9 @@ internal sealed class Policy : IDisposable
         Path.GetDirectoryName(typeof(Policy).Assembly.Location)
             ?? throw new DirectoryNotFoundException("Missing SpireMate installation directory"), "models");
 
-    internal Policy(Team team)
+    internal Policy(Team team, RunModel model)
     {
-        role = team.Bot.Character.Id.Entry;
+        role = model == RunModel.Universal ? "UNIVERSAL" : team.Bot.Character.Id.Entry;
         episode = new RunContext(team.Run, new EpisodeCounters());
         loading = Task.Run(Load);
     }
@@ -69,16 +69,16 @@ internal sealed class Policy : IDisposable
         var vocab = VocabSet.FromJson(CanonicalJson.Parse(reader.ReadToEnd()));
         if (vocab.Hash != model.VocabHash) throw new InvalidDataException("Incompatible vocabulary");
         var settings = EncoderOptions.FromResetFlags(model.Flags, 0, -1);
-        settings.KnownDrawPositions = false;
+        if (role != "UNIVERSAL") settings.KnownDrawPositions = false;
         return (model, new ObsEncoder(vocab, new Templates()) { CatalogHash = model.CatalogHash, Options = settings });
     }
 
-    private int Predict(byte[] frame, int seq, int prev)
+    private float[] Predict(byte[] frame, int seq, int prev)
     {
-        if (Disabled) return -1;
+        if (Disabled) return [];
         var model = loading.GetAwaiter().GetResult().Model;
         var input = new Observation(frame, model).Encode(memory, prev);
-        return Actor.Best(model.Scores(input, out _));
+        return model.Scores(input, out _);
     }
 
     // Leave the worker alone: the encoder and cycle memory belong to this
@@ -90,8 +90,17 @@ internal sealed class Policy : IDisposable
 
     // false = still thinking, true with row -1 = use the fallback rules.
     internal bool TryChoose(Decision decision, int turn, ulong now, out int row)
+        => Evaluate(decision, turn, now, false, out row, out _);
+
+    // The joint combat policy scores the unfiltered legal list first. The
+    // caller may execute a different row or none, so never commit its argmax.
+    internal bool TryScores(Decision decision, int turn, ulong now, out float[]? scores)
+        => Evaluate(decision, turn, now, true, out _, out scores);
+
+    private bool Evaluate(Decision decision, int turn, ulong now, bool joint, out int row, out float[]? scores)
     {
         row = -1;
+        scores = null;
         if (Disabled) return true;
         try
         {
@@ -122,15 +131,21 @@ internal sealed class Policy : IDisposable
                 }
                 var done = inference;
                 inference = null;
-                int result = done.GetAwaiter().GetResult();
+                var result = done.GetAwaiter().GetResult();
                 // Personal events have no network page number. Mods may replace
                 // the buttons in place without changing the number of actions.
                 bool sameButtons = requestedButtons == null || decision.Context is EventContext current &&
                     current.Event.CurrentOptions.SequenceEqual(requestedButtons);
                 requestedButtons = null;
-                if (!invalidated && sameButtons && key == requested && (uint)result < decision.Actions.Count)
+                if (!invalidated && sameButtons && key == requested)
                 {
-                    row = previous = result;
+                    int count = decision.Actions.Count;
+                    if (result.Length < count) throw new InvalidDataException("Incomplete policy output");
+                    // The actor pads the final action dimension to multiples of eight.
+                    if (result.Length > count) Array.Resize(ref result, count);
+                    row = Actor.Best(result);
+                    if (!joint) previous = row;
+                    scores = result;
                     failures = 0;
                     return true;
                 }

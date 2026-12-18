@@ -12,12 +12,42 @@ using SpireHost.Driver;
 
 namespace SpireMate;
 
+// One real-time budget for the whole party. Only a new combat, player round
+// or completed human card may start a new window. Polling, an AI play, a
+// network retry or undoing End Turn must not re-arm a five-second delay.
+internal sealed class SmartClock
+{
+    internal const ulong Duration = 5000;
+    private CombatState? combat;
+    private int round, plays;
+    private ulong until;
+
+    internal static int HumanPlays(CombatManager cm, CombatState state)
+    {
+        int count = 0;
+        foreach (var entry in cm.History.Entries)
+            if (entry is CardPlayFinishedEntry play && play.HappenedThisTurn(state) &&
+                !Lobby.IsBot(play.CardPlay.Player.NetId)) count++;
+        return count;
+    }
+
+    internal bool Waiting(CombatState state, int humanPlays, ulong now)
+    {
+        if (combat != state || round != state.RoundNumber || plays != humanPlays)
+        {
+            (combat, round, plays) = (state, state.RoundNumber, humanPlays);
+            until = now + Duration;
+        }
+        return now < until;
+    }
+}
+
 // Timing only. The result cannot identify a card, action row or target. Read
 // the settled board before every voluntary decision, including after an undo.
 internal static class SmartTiming
 {
     // Relative priorities, not damage estimates or policy scores. Only effects
-    // that can improve attacks this turn justify waiting for an unseen draw.
+    // that can improve attacks this turn justify waiting for a human play.
     internal const int Triple = 100, Double = 90, Repeat = 85, Doom = 80,
         Area = 75, Single = 60, Boost = 55, Energy = 50, Cards = 40, Guard = 20;
 
@@ -60,20 +90,15 @@ internal static class SmartTiming
         }
         if (best > 0) return first == actor.NetId ? SmartWait.None : SmartWait.Ally;
 
-        // No other AI can block us here. Human information is limited to
-        // participation, the permanent deck, finished plays and board effects.
+        // Specialists do not produce joint logits. Check the human cards
+        // that can actually be played, including their target requirements.
         DamageWindow? window = null;
-        foreach (var human in board.State.Players)
+        foreach (var seat in board.Seats)
         {
-            if (!Pending(human, cm, rm)) continue;
-            foreach (var card in human.Deck.Cards)
-            {
-                if (Priority(card, impaled: true) < Boost) continue;
-                window ??= DamageWindow.Read(board.State, actor, actions);
-                if (!window.HasAttack) return SmartWait.None;
-                if (!window.WorthWaitingFor(card) || AlreadyPlayed(cm, board.State, human, card)) continue;
-                return SmartWait.Human;
-            }
+            if (seat.State != NotReady.Ready || !Pending(seat.Player, cm, rm)) continue;
+            window ??= DamageWindow.Read(board.State, actor, actions);
+            if (!window.HasAttack) return SmartWait.None;
+            if (ReadySupport(board, seat, window) > 0) return SmartWait.Human;
         }
         return SmartWait.None;
     }
@@ -81,21 +106,9 @@ internal static class SmartTiming
     private static bool Pending(Player p, CombatManager cm, RunManager rm) =>
         HumanTurns.Participates(p, rm, cm) && !cm.IsPlayerReadyToEndTurn(p);
 
-    private static bool AlreadyPlayed(CombatManager cm, CombatState state, Player human, CardModel deckCard)
+    private static int ReadySupport(CombatContext board, CombatSeatInfo seat, DamageWindow? forHuman = null)
     {
-        // Follow this exact public deck copy. A generated card with the same
-        // name, a replay or a duplicate in the deck must not consume it.
-        foreach (var entry in cm.History.Entries)
-            if (entry is CardPlayFinishedEntry play && play.HappenedThisTurn(state) &&
-                play.CardPlay.Player == human && ReferenceEquals(play.CardPlay.Card.DeckVersion, deckCard))
-                return true;
-        return false;
-    }
-
-    private static int ReadySupport(CombatContext board, CombatSeatInfo seat)
-    {
-        // Called exclusively for AI seats. Use the engine's current cost,
-        // hook and phase flags, then require a legal target for the card.
+        // Use the engine's current cost, hook, phase and target checks.
         var hand = seat.Player.PlayerCombatState!.Hand.Cards;
         int best = 0;
         for (int i = 0; i < hand.Count; i++)
@@ -104,6 +117,7 @@ internal static class SmartTiming
             var card = hand[i];
             int weight = Priority(card, impaled: true);
             if (weight <= best) continue;
+            if (forHuman != null && (weight < Boost || !forHuman.WorthWaitingFor(card))) continue;
             if (card.TargetType is not (TargetType.AnyEnemy or TargetType.AnyAlly))
             {
                 if (card.IsValidTarget(null)) best = weight;

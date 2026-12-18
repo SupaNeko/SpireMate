@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -10,7 +11,8 @@ using SpireHost.Driver;
 using SpireHost.Driver.Combat;
 
 namespace SpireMate;
-// Adapted from SpireAdvisor, restricted to legal actions of the virtual seat.
+// Adapted from SpireAdvisor. A personal decision offers only one virtual
+// seat. A joint observation includes human actions for scoring, never dispatch.
 public static class CombatDecision
 {
     private static readonly HookCache s_hooks = new HookCache();
@@ -34,6 +36,16 @@ public static class CombatDecision
         return NotReady.Ready;
     }
 
+    internal static bool EnumerateTeam(CombatManager cm, RunManager rm, ulong localId, CombatContext info, Decision d)
+    {
+        if (cm.IsPaused || CombatReadiness.Engine(cm, rm, out var state) != NotReady.Ready ||
+            state == null || state.Players.Count is < 1 or > 4) return false;
+        info.State = state;
+        d.Reset(DecisionKind.Combat, null, -1, context: info);
+        Populate(cm, rm, null, info, d, preview: false, localId);
+        return d.Actions.Count > 0;
+    }
+
     // Read-only probe for the bot that voluntarily ended. Use exactly the same
     // target, cost, potion and hook checks as an ordinary combat decision. These
     // hypothetical plays must never be sent to the policy or the action queue.
@@ -52,7 +64,8 @@ public static class CombatDecision
         return true;
     }
 
-    private static void Populate(CombatManager cm, RunManager rm, Player player, CombatContext info, Decision d, bool preview)
+    private static void Populate(CombatManager cm, RunManager rm, Player? player, CombatContext info, Decision d,
+        bool preview, ulong localId = 0)
     {
         var state = info.State;
         List<Creature> allies = state._allies;
@@ -75,17 +88,26 @@ public static class CombatDecision
         {
             if (!preview)
             {
+                int actors = 0;
                 for (int i = 0; i < state.Players.Count; i++)
                 {
                     var other = state.Players[i];
                     if (other == player) continue;
                     var slot = info.SeatSlot(i, other);
-                    slot.State = CombatReadiness.Seat(cm, rm, other, false);
+                    slot.State = rm.RunLobby != null && !rm.RunLobby.PlayerIds.Contains(other.NetId)
+                        ? NotReady.QueueCancelling
+                        : CombatReadiness.Seat(cm, rm, other, player == null && other.NetId == localId);
                     slot.ReadyToEndTurn = cm.IsPlayerReadyToEndTurn(other);
-                    if (slot.State == NotReady.Ready)
-                        EnumerateSeat(rm, info, slot, new Decision()); // public flags only
+                    if (slot.State != NotReady.Ready) continue;
+                    if (player == null)
+                    {
+                        d.ActingSeat = ++actors == 1 ? i : -1;
+                        EnumerateSeat(rm, info, slot, d);
+                    }
+                    else EnumerateSeat(rm, info, slot, new Decision()); // flags only
                 }
             }
+            if (player == null) return;
             var seat = info.SeatSlot(d.ActingSeat, player);
             seat.State = preview ? NotReady.ReadyToEndTurn : NotReady.Ready;
             seat.ReadyToEndTurn = seat.CanUndoEndTurn = preview;

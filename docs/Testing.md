@@ -1,5 +1,34 @@
 # 尖塔搭子验证记录
 
+## v0.6.0 整局模型和智能等待
+
+测试覆盖 Windows x64 正式版 v0.111.1（cc1f9462）和测试版 v0.115.0（5b7e59a8）。通过 22 组集成场景，其中 13 组本地、9 组模拟联机，共 32 个游戏进程。测试驱动运行在无窗口副本中，禁用 Steam 和音频，使用临时存档。多人场景在本机通过 ENet 回环连接，真人席位由独立游戏进程模拟。未验证异地 Steam 邀请、丢包和高延迟。
+
+| 场景 | 实测结果 |
+| --- | --- |
+| 选角和锁定 | 新房间默认经典。在选角页来回切换模型，修改职业和名字后检查模型下拉框。房主准备后无法修改，客机没有编辑控件。检查 F8 状态、各端模型、主机实际加载的权重和存档记录。 |
+| Universal 组队 | 测试版本地 1 人加 3 名 AI，含愚者和三种出手方式，进入第 3 层，117 条记录。正式版双端 2 人加 2 名 AI，进入第 3 层，双方 87 条记录一致。 |
+| 5 秒等待 | 测试版 Universal 在真人一直不操作时，首次等待约 5.0 秒，随后可连续出牌。正式版经典双端 2 人加 2 名 AI，两名搭子共享同一个 5 秒截止时间。计时截止后，轮询和动作结算会影响实际出手时间。 |
+| 真人出牌后重算 | 正式版双端的两名智能 AI 同时等真人。约 3.5 秒后客机打出夹击，模型重新打分，两个 AI 都解除等待。第一名 AI 出牌时夹击已经生效，两位真人均未结束。两端 24 条记录一致。测试版经典模型通过先挂易伤再打夹击的场景。 |
+| 先打、后打和撤销 | 正式版三端 3 人加 1 名后打 AI，以及双端 2 人加先打、后打 AI 各一名。分别检查 24 和 48 条决策或提交记录。真人撤销结束后，后打 AI 暂停。测试版的后打愚者在真人回合内完成了队友触发的必要选牌。 |
+| 接收支援 | 测试版分别检查真人给已结束的 AI 送牌、送能量，以及后打 AI 给已结束的智能 AI 送能量。均只在原生撤销生效后才重新行动。正式版最后一名真人送牌后立刻结束时，AI 没有重开已关闭的回合。 |
+| 续局 | 正式版 Universal 双端从第 3 层续到第 4 层，87 条记录增至 91 条。v0.5.1 双端旧存档默认经典，从第 5 层续到第 6 层，28 条记录增至 62 条。两组都核对了角色、出手方式及每一条旧记录。 |
+| 其他房间 | 安装包在测试版双端完成商店、营火、宝箱、事件和战斗，到第 6 层共 60 条一致记录。正式版 Universal 通过下文的地图和事件兼容场景。 |
+| 多人宝箱 | 正式版 Universal 的 3 名 AI 分别主动参与 3 轮宝箱投票，9 次投票中 1 次获得首选，8 次按原版规则获得补偿分配。 |
+| 三幕流程 | 测试版打包的 Universal 控制愚者、铁甲战士、故障机器人，依次采用智能、后打和先打。到达第 45 层胜利房，721 条记录与存档一致。测试驱动增强了模拟真人角色的生命和攻击，以便验证后期房间及换幕。此场景不用于衡量 AI 强度。 |
+| 缺失权重 | 用隔离驱动指定不存在的权重目录，正式版 Universal 通过内置规则进入第 2 层。没有载入经典模型。 |
+
+两版离线战斗检查分别通过 285 项和 286 项。投票和兼容处理检查共 111 项。联合作战用例覆盖真人动作分最高、不可行动或已断线的席位、相同位置换牌、三名 AI 共享计时、等待中真人结束、队列变化、撤销和拒绝超员。
+
+| 与上游 PyTorch 对照 | 样本来源 | 首选动作一致 | 分数最大绝对误差 |
+| --- | --- | --- | --- |
+| 经典 SpireNet | 六职业历史观测 | 909 / 909 | 约 0.00000954 |
+| 团队 Universal | 本次隔离对局 872 份，另有 41 份由相同局面的记录合并的四席位观测 | 913 / 913 | 约 0.00001478 |
+
+逐份检查 11 组输入张量、候选动作分数和筛选前的首选动作。Universal 的第一选择可能属于真人，最终可提交的 AI 动作由独立的席位检查验证。数值对照只用于检查推理移植，不能推算胜率。
+
+手动包和工坊内容目录的 11 个文件逐个验证一致。六份经典权重与 v0.5.1 相同，新增 Universal 权重。独立测试驱动和测试存档均未打包。
+
 ## v0.5.1 地图和事件兼容处理
 
 本轮使用独立测试模组 [EventProbe](../tests/Game/EventProbe.cs)，在游戏内给已有事件替换按钮、改变排列和模拟延迟。实际选择由尖塔搭子提交，投票、消息收发、房间转换和事件结算均由游戏执行。测试没有安装玩家反馈中未指明的第三方地图模组，也未通过异地 Steam 邀请验证。
@@ -146,6 +175,20 @@ $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
 .\tests\Run-Lab.ps1 @betaArgs -Scenario rolls -Bot FOOL -Human NECROBINDER -Mates 3 -Seed MATEROLL -Floors 4
 ```
 
+### 复测整局模型
+
+沿用上面的 PowerShell 变量。`-Model classic` 为默认值。`-Model universal` 通过房主的真实选角控件选择团队模型。续局参数只用于核对读出的结果，不能覆盖存档。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @betaArgs -Model universal -Scenario wait -Timing smart -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Model universal -Scenario replan -Timing smart -Mates 2 -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Model classic -Scenario wait -Timing smart -Mates 2 -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Model universal -Scenario timing -Timing mixed -Mates 2 -Bot DEFECT -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Model universal -Scenario relay -Timing lateSmart -Mates 2 -Bot DEFECT -Human SILENT -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Model universal -Timing varied -Mates 2 -Bot DEFECT -Floors 3
+.\tests\Run-Lab.ps1 @publicArgs -Mode load -WithClient -ResumeProfile <上行的编号> -Model universal -Timing varied -Mates 2 -Floors 4
+~~~
+
 ### 复测地图和事件
 
 沿用上面的 PowerShell 变量。每次使用新的隔离存档，模拟联机走本机回环。
@@ -229,6 +272,8 @@ try {
 ~~~
 
 ## 数值对照
+
+测试驱动的 `-Frames` 会把观测保存到 `.work/logs/<编号>/frames`。Universal 将战斗和各席位的独立决策分目录保存，避免重名覆盖。可将该目录传给 `tests/managed_reference.py`。如果使用了 `--out`，执行托管检查时把环境变量 `SPIREMATE_CASE_DIR` 指向同一个目录。
 
 用 `SPIREMATE_FRAME_DIR` 指定每次测试独立的空目录。该功能只在隔离驱动中启用。同名职业的多名 AI 请分轮采样。以下示例采集一个角色，可更换角色和目录名重复执行。参考权重默认位于 `engine/models`。
 

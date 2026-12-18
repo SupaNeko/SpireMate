@@ -44,6 +44,7 @@ internal sealed partial class Team
     }
     internal static void Release()
     {
+        if (active.Length > 0) active[0].joint?.Model.Dispose();
         foreach (var member in active) member.policy?.Dispose();
         active = Array.Empty<Team>();
     }
@@ -60,13 +61,21 @@ internal sealed partial class Team
             !host.IsConnected || rm.IsGameOver || rm.RunLobby == null) return Array.Empty<Team>();
         if (active.Length > 0 && active[0].Run == state && active[0].Host == host) return active;
         Release();
-        if (!state.Players.Any(p => Lobby.IsBot(p.NetId))) return active;
+        if (state.Players.Count > 4 || !state.Players.Any(p => Lobby.IsBot(p.NetId))) return active;
         active = state.Players.Where(p => Lobby.IsBot(p.NetId) && rm.RunLobby.PlayerIds.Contains(p.NetId))
             .Select(p => new Team(state, p, host)).ToArray();
+        if (active.Length == 0) return active;
+        // Pin a single model family for combat, prompts and all room decisions.
+        // Each seat keeps separate menu memory. Joint combat shares the same weights.
+        var model = Journal.Model;
+        var coordinator = model == RunModel.Universal ? new JointCombat(new Policy(active[0], model)) : null;
+        var clock = new SmartClock();
         foreach (var team in active)
         {
-            Entry.Info($"Controlling {team.Bot.Character.Id.Entry} AI={team.Bot.NetId} humans={state.Players.Count - active.Length} routes={team.routeMode} sharedEvents={team.sharedEventMode} timing={team.timing}");
-            team.policy = new Policy(team);
+            Entry.Info($"Controlling {team.Bot.Character.Id.Entry} AI={team.Bot.NetId} humans={state.Players.Count - active.Length} routes={team.routeMode} sharedEvents={team.sharedEventMode} timing={team.timing} model={model}");
+            team.policy = new Policy(team, model);
+            team.joint = coordinator;
+            team.smartClock = clock;
         }
         return active;
     }
@@ -83,13 +92,18 @@ internal sealed partial class Team
             try { team.Step(now); }
             catch (Exception e) { Entry.Error(e); }
         }
+        if (teams == active && teams[0].joint is { } coordinator)
+        {
+            try { coordinator.Step(teams, Manager, teams[0].Host.NetId, now); }
+            catch (Exception e) { Entry.Error(e); }
+        }
     }
 
     private void Step(ulong now)
     {
         try
         {
-            Journal.ReportMode(this, policy?.Status ?? "Fallback");
+            Journal.ReportMode(this, joint?.Model.Disabled == true ? "Fallback" : policy?.Status ?? "Fallback");
             WatchDeck(now);
         }
         catch (Exception e) { Entry.Error(e); }

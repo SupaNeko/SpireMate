@@ -143,7 +143,7 @@ namespace MegaCrit.Sts2.Core.Combat
         public List<Creature> Allies => _allies;
         public List<Creature> Enemies => _enemies;
         public CombatSide CurrentSide { get; set; } = CombatSide.Player;
-        public int RoundNumber => 1;
+        public int RoundNumber { get; set; } = 1;
     }
     public sealed class CombatTurnState(CombatState state)
     {

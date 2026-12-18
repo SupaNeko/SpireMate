@@ -11,7 +11,8 @@ import zipfile
 
 from pack_engine import ROOT, checked_models, digest
 
-LICENSES = ("NOTICE.md", "LICENSE", "vendor/LICENSE-SpireAdvisor.txt", "vendor/LICENSE-SpireNet.txt")
+LICENSES = ("NOTICE.md", "LICENSE", "vendor/LICENSE-SpireAdvisor.txt", "vendor/LICENSE-SpireNet.txt",
+            "vendor/LICENSE-SpireNet-Universal.txt")
 
 
 def notice() -> str:
@@ -77,6 +78,7 @@ def main():
         archive(folder, work / filename)
         sha = digest(work / filename)
         (work / "SHA256SUMS.txt").write_text(f"{sha}  {filename}\n", "ascii", newline="\n")
+        shutil.copyfile(work / "SHA256SUMS.txt", work / (filename + ".sha256"))
         # Keep Steam's app workspace (with the publisher ID) outside the release output.
         content = dest / f"Steam-{version}/content"
         if content.exists():
@@ -85,7 +87,7 @@ def main():
             if actual != expected or any(x.is_symlink() or x.is_junction() for x in [content.parent, content, *content.rglob("*")]):
                 raise ValueError(f"Unexpected files or links in {content}. Build into a fresh directory.")
         shutil.copytree(folder, content, dirs_exist_ok=True)
-        for name in (filename, "SHA256SUMS.txt"):
+        for name in (filename, filename + ".sha256", "SHA256SUMS.txt"):
             (work / name).replace(dest / name)
         print(f"{sha}  {filename}\nSteam content: {content}")
 

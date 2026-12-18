@@ -433,4 +433,5 @@ Expect(t.Sent.Last() is PlayCardAction && t.policy.Calls == 2, "resumed bot uses
 Expect(Entry.Errors.Count == 0, "no error logging on expected undo or timing paths");
 
 SmartChecks.Run(Expect);
+JointChecks.Run(Expect);
 Console.WriteLine($"Passed {checks} offline combat checks.");

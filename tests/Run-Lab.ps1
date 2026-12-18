@@ -3,6 +3,7 @@ param(
     [int]$Floors = 3, [int]$Seconds = 70, [string]$Seed = "SPIREMATE",
     [string]$GameDir = 'D:\steam\steamapps\common\Slay the Spire 2',
     [string]$Scenario = "normal",
+    [ValidateSet("classic","universal")] [string]$Model = "classic",
     [ValidateSet("now","after","mixed","smart","varied","lateSmart")] [string]$Timing = "now",
     [ValidateRange(1,3)] [int]$Mates = 1,
     [ValidateSet("IRONCLAD","SILENT","DEFECT","REGENT","NECROBINDER","FOOL")] [string]$Bot = "IRONCLAD",
@@ -11,6 +12,7 @@ param(
     [ValidateSet("lab","second")] [string]$Lane = "lab",
     [string]$EngineDir = "",
     [switch]$FromPackage,
+    [switch]$Frames,
     [switch]$Capture,
     [switch]$Record,
     [switch]$WithClient,
@@ -19,6 +21,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Bot = $Bot.ToUpperInvariant()
+$Model = $Model.ToLowerInvariant()
 if ($Record) { $Capture = $true }
 $root = Split-Path -Parent $PSScriptRoot
 $lab = Join-Path $root ".work\$Lane"
@@ -29,7 +32,7 @@ if ($Scenario -eq 'tutor' -and $Timing -notin 'after','smart') { throw 'Use -Tim
 if ($Scenario -eq 'timing' -and $Timing -notin 'after','mixed') { throw 'Use -Timing after or mixed for the waiting scenario.' }
 if ($Scenario -in 'energy','gift','closing' -and $Timing -notin 'now','smart') { throw 'Donor needs a recipient with -Timing now or smart.' }
 if ($Scenario -eq 'relay' -and ($Timing -notin 'mixed','lateSmart' -or $Mates -lt 2)) { throw 'Use -Timing mixed -Mates 2 for AI support.' }
-if ($Scenario -in 'boost','vuln','combo','miss','priority','lateboost','retake' -and $Timing -ne 'smart') { throw 'Use -Timing smart.' }
+if ($Scenario -in 'boost','vuln','combo','miss','priority','lateboost','retake','wait','replan' -and $Timing -ne 'smart') { throw 'Use -Timing smart.' }
 if ($Scenario -eq 'priority' -and $Mates -lt 2) { throw 'Priority needs two or three AI.' }
 if ($Scenario -eq 'lateboost' -and ($Mode -ne 'load' -or !$WithClient -or !$ResumeProfile -or $Mates -ne 1 -or $TwoGuests)) {
     throw 'Resume a stable two-human rooms fixture with one smart Defect at floor 6.'
@@ -83,6 +86,8 @@ $logs = Join-Path $root ".work\logs\$testId"
 New-Item -Type Directory -Force $logs | Out-Null
 Set-Content "$root\.work\current" $testId
 Write-Output "Lab $testId"
+$previousFrames = $env:SPIREMATE_FRAME_DIR
+if ($Frames) { $env:SPIREMATE_FRAME_DIR = Join-Path $logs "frames\$testId" }
 function Start-LabGame([string]$role, [int]$id) {
     $env:APPDATA = Join-Path $logs "profile-$id"
     $profile = "$env:APPDATA\SpireMateLabHost\default\$id"
@@ -95,6 +100,7 @@ function Start-LabGame([string]$role, [int]$id) {
     $params = @('--headless','--force-steam=off','--audio-driver','Dummy','--log-file',"$logs\$role.log","--mate-lab=$role","--clientId=$id","--floors=$Floors","--test-seed=$Seed","--scenario=$Scenario","--bot=$Bot","--mates=$Mates","--humans=$humans")
     if ($Human) { $params += "--human=$($Human.ToUpperInvariant())" }
     $params += "--mate-timing=$Timing"
+    $params += "--mate-model=$Model"
     if ($Capture) {
         if ($Mode -ne 'local' -or $WithClient) { throw 'Use the local isolated test only for view captures.' }
         $env:SPIREMATE_CAPTURE = $logs
@@ -139,6 +145,7 @@ try {
     }
 } finally {
     $env:APPDATA = $oldPath
+    if ($Frames) { $env:SPIREMATE_FRAME_DIR = $previousFrames }
     foreach ($process in $running) {
         if (!$process.HasExited -and ($process.Path -eq $binary)) { $process.Kill(); $process.WaitForExit() }
     }
@@ -147,7 +154,7 @@ Get-ChildItem "$logs\*.log" | ForEach-Object {
     Write-Output $_.Name
     Select-String -Path $_.FullName -Pattern 'SpireMate|Exception|[Dd]esync|[Dd]ivergence' | Select-Object -Last 5 -ExpandProperty Line
 }
-$checks = @("$root\tests\verify_lab.py", $logs, $Scenario, $humans, $Mates, $Floors, '--build', $release.version, '--timing', $Timing)
+$checks = @("$root\tests\verify_lab.py", $logs, $Scenario, $humans, $Mates, $Floors, '--build', $release.version, '--timing', $Timing, '--model', $Model)
 if ($ExpectFallback) { $checks += '--fallback' }
 if ($ResumeProfile) { $checks += @('--resume', (Join-Path $root ".work\logs\$ResumeProfile")) }
 if ($Human) { $checks += @('--human', $Human.ToUpperInvariant()) }
