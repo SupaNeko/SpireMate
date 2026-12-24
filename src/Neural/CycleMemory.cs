@@ -21,6 +21,19 @@ internal sealed partial class Observation
         private string? pending;
         private HashSet<int>? dialogue;
 
+        // A timed-out worker can finish after its replacement. Only a result
+        // accepted for the current observation may update the live history.
+        internal CycleMemory Fork()
+        {
+            var copy = new CycleMemory { room = room, pending = pending,
+                dialogue = dialogue == null ? null : new(dialogue) };
+            copy.path.AddRange(path);
+            foreach (var pair in bans) copy.bans.Add(pair.Key, new(pair.Value));
+            copy.openers.UnionWith(openers);
+            copy.cards.UnionWith(cards);
+            return copy;
+        }
+
         private static string Key(float[][] values)
         {
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

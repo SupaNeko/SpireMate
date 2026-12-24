@@ -1,5 +1,85 @@
 # 尖塔搭子验证记录
 
+## v0.7.2 · 战斗暂停、禁选和未知牌代选
+
+Windows 上使用独立存档和无窗口游戏副本，禁用 Steam、声音和崩溃上报。线上场景由两个本机游戏进程通过 ENet 连接。测试驱动和测试卡牌仅在验证时加载，未放入发布包。
+
+| 场景 | 检查内容 |
+| --- | --- |
+| `pause` | 在游戏视口内点击房主角色和气泡。第一次暂停期间真人打出一张牌，手动恢复后 AI 继续行动。第二次暂停由房主结束回合解除。两段暂停期间都没有新的 AI 动作。 |
+| `pause` 联机 | 测试版 Universal，日语房主、中文客机和两名 AI。客机只看到提示，无控制按钮，两端牌组和 34 条记录一致。 |
+| `unknown`、`unknownOff`、`unknownVeto` | 将另一程序集定义的卡牌放进真实奖励。验证立即代选、关窗超过 5 秒仍等待、切回自动、禁选不绕过，以及两名 AI 同时等待时客机只读。 |
+| `gainChain`、`unknownChain` | 测试事件串联整组选牌、网格多选、强制选择、删除目标、镜子复制和固定奖励。外层可以跳过时不进入全禁选的强制抓牌。强制最低张数只有一张时不多拿，F8 解释原因。同页金币照常领取。 |
+| `unknownShop`、`unknownTemp` | 房主代购测试卡，核对两端价格与扣款。工具箱和能力药水临时生成的 −100 模组牌可代选，正常出牌仍由模型决定。 |
+| 商店回归 | 正式版相同种子和配置下，原先花 87 金币购买禁选「发现」的搭子改买 25 金币的「剑柄打击」，另外两名 AI 购买结果保持不变。 |
+
+战斗离线检查覆盖经典和 Universal 在推理过程中暂停、等待超过 5 秒、收到新牌后重新评分和跨回合失效。实际网络延迟、第三方自绘弹窗以及 macOS 真机尚未验证。
+
+复测前准备两份对应游戏构建的隔离目录和测试驱动。以下命令使用已打包的模组，`-GameDir` 传对应分支的游戏目录。
+
+```powershell
+.\tests\Run-Lab.ps1 -GameDir $stable -Lane second -FromPackage -Scenario pause -Mates 2 -Human IRONCLAD -Bot IRONCLAD -Model classic -Seed MATE0450 -Floors 2 -Seconds 110
+.\tests\Run-Lab.ps1 -GameDir $beta -Lane lab -FromPackage -Mode host -Scenario pause -Mates 2 -Human IRONCLAD -Bot IRONCLAD -Model universal -Languages jpn,zhs -Seed MATE0450 -Floors 2 -Seconds 140
+.\tests\Run-Lab.ps1 -GameDir $beta -Lane lab -FromPackage -Scenario unknownChain -Human SILENT -Bot IRONCLAD -Model universal -Floors 2 -Seconds 100
+```
+
+## v0.7.1 预览 · 选牌代操作和平台检查
+
+针对玩家反馈的选牌停滞问题进行测试。Windows x64，正式版 v0.111.1 和测试版 v0.115.0，无窗口隔离存档。联机使用本机 ENet，各真人席位由独立的游戏进程和测试驱动操作。禁用 Steam、声音和崩溃上报。以下结果不能替代异地 Steam 和 Mac 真机测试。
+
+对照组使用正常推理。v0.7.0 完整包在本地与模拟联机均能完成工具箱和能力药水选牌。脑蛭的五选一和扣血后奖励也能正常推进。正式版的一局在真人进入五选一界面后出现游戏 `NCardGrid.ReallocateAbove` 越界，后来到达下一层。没有确认它与玩家的卡局相关。之后的人类席位走扣血分支，AI 仍测试两个分支。
+
+[ChoiceProbe](../tests/Game/ChoiceProbe.cs) 在测试进程中延迟卡牌推理，触发游戏真实的选牌及同步流程。驱动点击 F8 界面中的控件，检查选牌来源、可跳过性、重复点击和过期请求。事件分支覆盖用例指定 AI 的第一步，单独的 `brainAuto` 让模型自行决定。驱动独立编译，不进入安装包。
+
+| 场景 | 复核结果 |
+| --- | --- |
+| 正式版经典模型，本地 | 静默猎手的工具箱、队友给的能力药水和「生存者」弃牌分别完成一次代选。必选项没有跳过按钮，药水可跳过。进入下一层，29 条记录。 |
+| 正式版经典模型，双端 2 真人 + 2 AI | 客机给 AI 用药，房主完成两次工具箱和一次药水选牌。客机只读，双方 38 条记录和角色状态一致。英文房主、日语客机续局后保留原记录，到第 3 层共 90 条。 |
+| 测试版团队模型，三端 3 真人 + 1 AI | 英、中、日三个客户端。客机给 AI 用药，房主处理工具箱和药水两次等待，两个客机均只读。到第 2 层，三端各 20 条记录，角色状态一致。 |
+| 测试版团队模型，双端 2 真人 + 2 AI | 两次脑蛭事件，房主完成四次代选。点击后改变抓牌偏好，旧候选失效，重选后每个请求只结算一次。两端各 18 条记录，续局后原记录逐项保留并推进至第 4 层，两端各 54 条。 |
+| 测试版团队模型，自动恢复 | 两次选牌临时延迟，打开查看后让 AI 自己重试，代选记录为零。另一次正常双端对局在客机给 AI 用药后进入下一层，两端各 43 条记录。满队本地局的三名 AI 自行处理两次脑蛭。 |
+| 抓牌排除对照 | 种子 `MATE0450`，真人静默猎手，2 名铁甲战士 AI。经典、团队模型分别在奖励包含 `OUTRAGE` 且偏好为 −100 时选择 `SHRUG_IT_OFF`。不能推断商店或非奖励获取也有同一规则。 |
+| 离线和分发 | 32 项版本及 DLL 检查，三语 220 个文本键，338 项投票和事件检查，两版战斗检查分别 288、289 项。ZIP、工坊暂存目录中的 11 个文件内容一致，包含 7 份权重。 |
+
+两个 DLL 通过纯托管 IL、位宽和直接本机导入检查。Windows x64 上关闭 AVX，用 913 份团队观测和参考输出对照，首选一致。关闭硬件加速另测 18 份，首选一致。这里只验证了不同向量宽度下的计算，尚未覆盖 Apple Silicon 或 Intel Mac 上的运行时加载、Harmony 补丁、字体与跨平台联机。
+
+## v0.7.0 推理重试、抓牌和组队偏好
+
+测试覆盖 Windows x64 正式版 v0.111.1 和测试版 v0.115.0。使用项目内的隔离游戏副本、独立临时存档、无窗口模式和静音驱动。联机走本机 ENet 回环，未通过异地 Steam 邀请。故障由独立的 [TimeoutProbe](../tests/Game/TimeoutProbe.cs) 在测试进程中注入。安装包不含这些测试代码。
+
+| 场景 | 验证内容 |
+| --- | --- |
+| 真实计时超时 | 在巨大花卉阻塞推理，依次等待 2.5、5、10、20 秒。取消后故意返回一个过期结果，检查它无法提交操作。房主再等 3.5 秒，选择深入一次再领取奖励，AI 只跟随这两步。 |
+| 多人分歧和续局 | 完整包在测试版运行两个客户端、两名 Universal 队友。客机和房主的个人选择及公共投票均不同。两名 AI 超时后分别跟随房主。中、日两端各显示 4 次气泡，F8 一共 28 条记录一致。保存后重新联机，原来的 4 条超时记录仍在，旧气泡弹出 0 次。续玩一层后，双方 59 条记录一致。 |
+| 加载失败与重启 | 正式版经典模型连续四次载入超时。F8 和气泡显示队友名字、职业及重试次数。下一次事件成功建立新的推理状态。另一场公共事件连续计算超时，之后一场重试两次成功。 |
+| 其他推理入口 | 正式版经典模型、测试版 Universal 分别联机，在商店、地图、营火、选牌、宝箱、事件和抓牌时各超时一次后恢复。战斗重试耗尽后，只回退一步，随后再次用模型出牌。双方均打开 F8 战斗页读到提示。两次测试分别有 36 和 35 条记录，双方一致。 |
+| 卡牌偏好 | 从游戏卡池读取职业、多人和通用分类。检查搜索、翻页、滑杆、数字输入、必选、禁选、单张恢复和全部重置确认。完整包的正式版经典铁甲战士和测试版 Universal 愚者各完成三场战斗，核对必选牌的原始编号、整组禁选和中间值评分。 |
+| 设置跨局和跨分支 | 测试版将 IRON_WAVE 调为 +100，ENCORE 调为 −100，关闭争抢，公共事件改为自主投票。换正式版开新局，显示 1 张已调整牌，保留 2 张。再回测试版开新局，2 张均恢复显示。三份配置内容一致。另在正式版日语界面实测设置菜单及 F8 回看中的语言切换。 |
+| 宝箱 | 两名真人和两名 AI 的三轮联机中，AI 等待确认票并避开真人选择。单人带两名 AI、只剩一件遗物时，真人先拿则两个搭子跳过，真人跳过则两个搭子参与原版争夺。 |
+| 兼容回归 | 正式版双端两名真人加两名 AI，第三方事件模拟、地图回退和下一场恢复自主投票均通过，两端 28 条记录一致。 |
+
+离线运行通过 338 项设置、选路、事件与兼容检查，正式版和测试版分别通过 288 和 289 项战斗检查。212 个词条的三语基础测试通过 1,813 项断言。Universal 的 913 个已有数值样本在丢弃一次推理状态副本后，首选动作全部与参考一致，最大分数误差约为 0.000015。
+
+抽取上述场景的 19 组测试存档，用中、英、日三种语言回放 491 条记录，包含词条检查在内共通过 5,741 项断言。续局记录包含存档中保留的历史步骤。完整包的 7 份权重、2 个 DLL、模组清单和许可声明均与工坊待上传目录逐文件一致。
+
+自动测试检查游戏控件的可见性、边界、文字和实际状态变化。无窗口副本的日志中仍有 Godot 任务 ID 和退出时资源释放的诊断信息，旧版也有同类记录。测试不覆盖显卡渲染或所有分辨率。超时处理不限制模型正常返回的扣血选择。
+
+## v0.6.1 多语言界面与行动日志
+
+正式版 v0.111.1 和测试版 v0.115.0 共完成 9 组隔离测试，其中 7 组本地、2 组本机 ENet 模拟联机。测试期间禁用 Steam 和声音，使用临时存档。未验证异地 Steam 邀请。
+
+| 场景 | 结果 |
+| --- | --- |
+| 不同语言的队友 | 测试版中文房主、日语客机、英语客机加 1 名 Universal 静默猎手，三端的 61 条记录一致，摘要为 `40DDF6B41754`。例如同一张牌和目标，分别显示「打出 中和 → 小啃兽」「カードを使用 無力化 → ニビット」和「Play Neutralize → Nibbit」。 |
+| 双端联机 | 正式版 2 名模拟真人加 2 名 Universal 搭子，双方的 77 条记录一致。 |
+| 本地和回看 | 正式版日语、经典模型、2 名 AI，以及其他本地组合。检查语言选项读写，在 F8 战斗回看中切换日、英、中和跟随游戏，已选择的 AI 和回看步骤保持不变。 |
+| 离线回放 | 401 条新版和 204 条旧版记录逐条检查存取、接收和三语显示。旧记录保留原文。包含全部 169 项翻译、27 处本体词条引用和本机配置检查，共通过 6,307 项断言。 |
+| 回归检查 | 正式版战斗 285 项、测试版战斗 286 项、地图投票和事件兼容 111 项通过。 |
+
+运行 `dotnet run --project tests/Localization -c Release` 可离线检查词条、格式和配置。若要回放已有测试记录，可在命令末尾加 `--` 和一个或多个测试存档中的历史 JSON 文件路径。此命令不会启动游戏。
+
+v0.6.1 的隔离副本启动期间，游戏在加载模组前初始化崩溃报告组件，曾触发 Windows 的 `crashpad_handler.exe` 弹窗。测试脚本随后为隔离副本设置了空的 Sentry DSN，v0.7.0 的两版游戏启动日志均确认该组件已停用。安装包不含测试脚本、测试驱动或隔离副本配置。
+
 ## v0.6.0 整局模型和智能等待
 
 测试覆盖 Windows x64 正式版 v0.111.1（cc1f9462）和测试版 v0.115.0（5b7e59a8）。通过 22 组集成场景，其中 13 组本地、9 组模拟联机，共 32 个游戏进程。测试驱动运行在无窗口副本中，禁用 Steam 和音频，使用临时存档。多人场景在本机通过 ENet 回环连接，真人席位由独立游戏进程模拟。未验证异地 Steam 邀请、丢包和高延迟。
@@ -146,12 +226,14 @@ Windows x64 正式版 v0.111.1（cc1f9462）和测试版 v0.115.0（5b7e59a8）�
 
 ## 离线检查
 
-在仓库根目录执行。前三项只需要 .NET 9 SDK。安装包检查在按 [README](../README.md) 完成 `-Package` 构建后运行。
+在仓库根目录执行。前四项只需要 .NET 9 SDK。平台与安装包检查在按 [README](../README.md) 完成 `-Package` 构建后运行。
 
 ```powershell
 dotnet run --project tests/Combat/TurnChecks.csproj -c Release
 dotnet run --project tests/Combat/TurnChecks.csproj -c Release -p:Beta=true
 dotnet run --project tests/Voting/VoteChecks.csproj -c Release
+dotnet run --project tests/Localization/LocaleChecks.csproj -c Release
+dotnet run --project tests/Compatibility/BuildChecks.csproj -c Release
 python tests/smoke.py
 ```
 
@@ -165,6 +247,15 @@ $beta = 'D:\Sts2Builds\v0.115.0'
 .\tools\Build.ps1 -GameDir $stable -BetaGameDir $beta -Lab
 $publicArgs = @{GameDir=$stable; Lane='second'; FromPackage=$true; Seconds=220}
 $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
+.\tests\Run-Lab.ps1 @publicArgs -Scenario choiceAssist -Bot SILENT -Timing after -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario choiceAssist -Mates 2 -Bot DEFECT -Timing mixed -Languages zhs,eng -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -TwoGuests -Scenario choiceAssist -Mates 1 -Bot IRONCLAD -Timing smart -Model universal -Languages eng,zhs,jpn -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario choiceAuto -Bot FOOL -Mates 2 -Timing mixed -Model universal -Languages jpn,eng -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario choiceRecover -Bot FOOL -Timing smart -Model universal -Languages eng -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario brainAssist -Bot FOOL -Mates 2 -Model universal -Languages jpn,zhs -Floors 3
+.\tests\Run-Lab.ps1 @betaArgs -Scenario brainAuto -Bot FOOL -Mates 3 -Model universal -Floors 3
+.\tests\Run-Lab.ps1 @betaArgs -Scenario veto -Seed MATE0450 -Human SILENT -Bot IRONCLAD -Mates 2 -Timing smart -Model classic -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario veto -Seed MATE0450 -Human SILENT -Bot IRONCLAD -Mates 2 -Timing smart -Model universal -Floors 2
 .\tests\Run-Lab.ps1 @publicArgs -Scenario roster -Bot SILENT -Floors 3
 .\tests\Run-Lab.ps1 @publicArgs -Mode host -WithClient -Scenario rooms -Bot DEFECT -Floors 6
 .\tests\Run-Lab.ps1 @publicArgs -Scenario rolls -Bot REGENT -Mates 3 -Seed MATEROLL -Floors 4
@@ -174,6 +265,28 @@ $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
 .\tests\Run-Lab.ps1 @betaArgs -Mode host -WithClient -Scenario fool -Bot FOOL -Seed FOOLMELODY -Floors 3
 .\tests\Run-Lab.ps1 @betaArgs -Scenario rolls -Bot FOOL -Human NECROBINDER -Mates 3 -Seed MATEROLL -Floors 4
 ```
+
+### 复测推理重试和偏好
+
+沿用上面的 PowerShell 参数。每次运行使用新的测试存档。下方的「上一次编号」指脚本最先打印的 Lab 编号。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Scenario timeoutLoad -Bot SILENT -Floors 5 -Languages eng
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario timeout -Model universal -Bot FOOL -Mates 2 -Floors 5 -Languages zhs,jpn
+.\tests\Run-Lab.ps1 @betaArgs -Mode load -WithClient -Scenario resumeAlerts -ResumeProfile <上一次编号> -Model universal -Mates 2 -Floors 6 -Languages zhs,jpn
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario retryRooms -Model universal -Bot FOOL -Floors 6 -Languages zhs,jpn
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario retryRooms -Model classic -Bot SILENT -Floors 6 -Languages zhs,eng
+.\tests\Run-Lab.ps1 @publicArgs -Scenario weights -Bot IRONCLAD -Floors 4
+.\tests\Run-Lab.ps1 @betaArgs -Scenario weights -Model universal -Bot FOOL -Languages jpn -Floors 4
+.\tests\Run-Lab.ps1 @betaArgs -Scenario settings -Bot FOOL -Languages jpn -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario courtesy -Mates 2 -Model universal -Bot FOOL -Floors 4
+.\tests\Run-Lab.ps1 @publicArgs -Scenario yield -Bot SILENT -Mates 2 -Floors 4
+.\tests\Run-Lab.ps1 @betaArgs -Scenario remember -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Scenario reopen -SettingsProfile <上一次编号> -Floors 2
+.\tests\Run-Lab.ps1 @betaArgs -Scenario reopen -SettingsProfile <上一次编号> -Floors 2
+~~~
+
+`timeoutFast` 使用可控的超时异常，适合快速复查。`timeout` 第一场会实际等待到超时。`-SettingsProfile` 只复制所选测试目录中房主的设置，用于验证新开局和切换游戏分支时的保留行为。
 
 ### 复测整局模型
 

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace SpireMate.Neural;
 
@@ -26,13 +27,16 @@ internal sealed partial class T
     {
         private readonly List<float[]> borrowed = new();
         internal long Bytes { get; private set; }
-        internal Scratch()
+        private readonly CancellationToken cancellation;
+        internal Scratch(CancellationToken cancellation = default)
         {
+            this.cancellation = cancellation;
             if (current != null) throw new InvalidOperationException("Nested tensor scope");
             current = this;
         }
         internal float[] Take(int count)
         {
+            cancellation.ThrowIfCancellationRequested();
             var data = ArrayPool<float>.Shared.Rent(count);
             data.AsSpan(0, count).Clear();
             borrowed.Add(data);

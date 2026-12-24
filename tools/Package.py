@@ -35,6 +35,8 @@ def collect(folder: Path) -> str:
         artifact = ROOT / f"bin/{config}/net9.0/{name}"
         binary = artifact.read_bytes()
         if (b"SpireMateHarness" in binary or b"SpireMate.vocab.json" not in binary
+                or b"SpireMate.translations.json" not in binary
+                or (ROOT / "localization/translations.json").read_bytes() not in binary
                 or game.encode("utf-16-le") not in binary or name.encode() not in binary
                 or version.encode() not in binary):
             raise ValueError(f"Invalid game assembly: {name}")
@@ -74,7 +76,7 @@ def main():
         work = Path(temp)
         folder = work / "SpireMate"
         version = collect(folder)
-        filename = f"SpireMate-{version}-win64.zip"
+        filename = f"SpireMate-{version}.zip"
         archive(folder, work / filename)
         sha = digest(work / filename)
         (work / "SHA256SUMS.txt").write_text(f"{sha}  {filename}\n", "ascii", newline="\n")

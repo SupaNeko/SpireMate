@@ -12,6 +12,8 @@ static T Read(BinaryReader r)
 }
 
 int tested = 0, bad = 0;
+Console.WriteLine($"CPU {RuntimeInformation.ProcessArchitecture}, float lanes {System.Numerics.Vector<float>.Count}, " +
+    $"SIMD {System.Numerics.Vector.IsHardwareAccelerated}");
 int limit = int.Parse(Environment.GetEnvironmentVariable("CASE_LIMIT") ?? "99999");
 string caseDir = Environment.GetEnvironmentVariable("SPIREMATE_CASE_DIR") ?? ".work/cases";
 foreach (var d in Directory.EnumerateDirectories(caseDir).Order())
@@ -36,6 +38,10 @@ foreach (var d in Directory.EnumerateDirectories(caseDir).Order())
             memory = new Observation.CycleMemory();
             sequence = Path.GetDirectoryName(file);
         }
+        // A cancelled attempt may have encoded a full observation. Drop its
+        // history and verify that the accepted attempt still matches the oracle.
+        _ = new Observation(frame, actor).Encode(memory.Fork(), prev);
+        memory = memory.Fork();
         var actual = new Observation(frame, actor).Encode(memory, prev);
         for (int q = 0; q < input.Length; q++)
         {
@@ -51,6 +57,15 @@ foreach (var d in Directory.EnumerateDirectories(caseDir).Order())
         }
         input = actual;
         if (Environment.GetEnvironmentVariable("ENCODE_ONLY")=="1") { tested++; times.Add(0); continue; }
+        if (times.Count == 0)
+        {
+            try
+            {
+                actor.Scores(input, out _, new CancellationToken(canceled: true));
+                throw new InvalidOperationException("Cancelled evaluator kept running");
+            }
+            catch (OperationCanceledException) { }
+        }
         var sw = Stopwatch.StartNew();
         var output = actor.Scores(input, out long bytes);
         times.Add(sw.Elapsed.TotalMilliseconds);

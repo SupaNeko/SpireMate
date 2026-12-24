@@ -7,7 +7,8 @@
     <PathMap>$(MSBuildProjectDirectory)=/SpireMate</PathMap>
     <EnableDefaultItems>false</EnableDefaultItems>
     <NoWarn>$(NoWarn);CS0436;CS0618;MSB3277</NoWarn>
-    <Version>0.6.0</Version>
+    <Version>0.7.2</Version>
+    <PlatformTarget>AnyCPU</PlatformTarget>
     <AssemblyName Condition="'$(Beta)'=='true'">SpireMateBeta</AssemblyName>
     <OutputPath Condition="'$(Beta)'=='true'">bin/Beta/</OutputPath>
     <IntermediateOutputPath Condition="'$(Beta)'=='true'">obj/Beta/</IntermediateOutputPath>
@@ -20,6 +21,7 @@
   <ItemGroup>
     <Compile Include="src/**/*.cs;vendor/Encoder/**/*.cs;.work/neural/*.g.cs"/>
     <EmbeddedResource Include="engine/vocab/vocab.json" LogicalName="SpireMate.vocab.json"/>
+    <EmbeddedResource Include="localization/translations.json" LogicalName="SpireMate.translations.json"/>
     <Reference Include="sts2" HintPath="$(GameReference)" Private="false"/>
     <Reference Include="SpireMateBeta" Condition="'$(Beta)'!='true'" HintPath="bin/Beta/net9.0/SpireMateBeta.dll" Aliases="beta" Private="false"/>
     <Reference Include="GodotSharp" HintPath="$(Managed)/GodotSharp.dll" Private="false"/>

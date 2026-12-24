@@ -13,6 +13,22 @@ static class CompatibilityChecks
             return team;
         }
 
+        var veto = Modded();
+        veto.AllowedCardOptions = [1];
+        veto.HostClick(0);
+        veto.EventTick();
+        check(veto.PersonalChoices.Single().optionIndex == 1, "compatibility fallback respects permanent card veto");
+        var independent = make(VoteMode.Independent, false);
+        independent.AllowedCardOptions = [1];
+        independent.EventTick();
+        check(independent.PersonalChoices.Single().optionIndex == 1, "inference sees eligible event choices only");
+        var required = Modded(true, VoteMode.FollowHost);
+        required.ManualEvent = 1;
+        required.EventTick();
+        required.Manager.EventSynchronizer.Ballots[required.Human] = 0;
+        required.EventTick(5000);
+        check(required.EventVotes.Single().optionIndex == 1 && required.Queries == 0,
+            "host picks once for the AI independently from the host's own vote");
         var copy = Modded();
         var sync = copy.Manager.EventSynchronizer;
         var host = sync.GetEventForPlayer(copy.Human);
@@ -138,6 +154,83 @@ static class CompatibilityChecks
         timeout.EventTick(6000);
         check(timeout.PersonalChoices.Single().optionIndex == 1 && timeout.Notes.Single().Contains("兼容处理"),
             "model never returned, follow the recorded choice");
+        var slowModel = make(VoteMode.Independent, false);
+        slowModel.Thinking = slowModel.ModelBusy = true;
+        slowModel.EventTick();
+        slowModel.EventTick(38000);
+        check(slowModel.PersonalChoices.Count == 0 && slowModel.Queries == 2,
+            "five-second compatibility watchdog cannot supersede a live retry");
+        slowModel.Thinking = false;
+        slowModel.InferenceTimedOut = true;
+        slowModel.EventTick(39000);
+        slowModel.ModelBusy = false;
+        slowModel.EventTick(99000);
+        check(slowModel.PersonalChoices.Count == 0 && slowModel.Queries == 3,
+            "real timeout waits even when the host is slower than the mod compatibility grace");
+        sync = slowModel.Manager.EventSynchronizer;
+        ai = sync.GetEventForPlayer(slowModel.Bot);
+        ai.CurrentOptions.Reverse();
+        slowModel.HostClick(1);
+        slowModel.EventTick(99001);
+        check(slowModel.PersonalChoices.Single().optionIndex == 0 && slowModel.Notes.Single().Contains("超时后跟随"),
+            "timeout follows the same choice, not the raw button index");
+        foreach (var ev in sync.Events)
+        {
+            ev.CurrentOptions.Clear();
+            ev.CurrentOptions.AddRange([new("Next"), new("Leave")]);
+        }
+        slowModel.HostClick(1);
+        slowModel.EventTick(100001);
+        check(slowModel.PersonalChoices.Last().optionIndex == 1 && slowModel.PersonalChoices.Count == 2 &&
+            slowModel.Queries == 3, "personal timeout follows through later pages without more inference");
+        sync.Events[slowModel.Seat] = new EventModel { Owner = slowModel.Bot };
+        sync.Events[slowModel.Seat].CurrentOptions.AddRange([new("First"), new("Second")]);
+        slowModel.InferenceTimedOut = false;
+        slowModel.Policy = d => d.Actions[0];
+        slowModel.EventTick(102000);
+        check(slowModel.PersonalChoices.Count == 3 && slowModel.Queries == 4, "a new event tries the policy again");
+
+        var differentHealth = make(VoteMode.Independent, false);
+        differentHealth.HostClick(0);
+        differentHealth.InferenceTimedOut = true;
+        ai = differentHealth.Manager.EventSynchronizer.GetEventForPlayer(differentHealth.Bot);
+        ai.CurrentOptions[0].WillKillPlayer = _ => true;
+        ai.CurrentOptions.Insert(1, new EventOption("PayHp") { WillKillPlayer = _ => false });
+        differentHealth.EventTick();
+        check(differentHealth.PersonalChoices.Single().optionIndex == 2 && differentHealth.Notes.Single().Contains("无法跟随"),
+            "cannot copy a lethal cost, prefer a safe exit over another cost");
+        var reusable = make(VoteMode.Independent, false);
+        reusable.InferenceTimedOut = true;
+        foreach (var ev in reusable.Manager.EventSynchronizer.Events) ev.CurrentOptions[0].DisableOnChosen = false;
+        reusable.Apply = i => reusable.Manager.EventSynchronizer.GetEventForPlayer(reusable.Bot).CurrentOptions[i].WasChosen = true;
+        reusable.HostClick(0);
+        reusable.EventTick();
+        reusable.EventTick(10000);
+        check(reusable.PersonalChoices.Count == 1, "a repeatable payment never repeats without another host click");
+        reusable.HostClick(0);
+        reusable.EventTick(11000);
+        reusable.HostClick(1);
+        reusable.EventTick(12000);
+        check(reusable.PersonalChoices.Select(c => c.optionIndex).SequenceEqual(new uint[] { 0, 0, 1 }),
+            "one repeatable payment per explicit host action and then exit");
+
+        var sharedSlow = make(VoteMode.Independent, true);
+        sync = sharedSlow.Manager.EventSynchronizer;
+        sharedSlow.InferenceTimedOut = true;
+        sharedSlow.EventTick();
+        sync.Ballots[sharedSlow.Run.Players[2]] = 0;
+        sharedSlow.EventTick(44000);
+        check(sharedSlow.EventVotes.Count == 0, "timeout waits for host and ignores guest");
+        sync.Ballots[sharedSlow.Human] = 1;
+        sharedSlow.EventTick(45000);
+        sharedSlow.EventTick(46000);
+        check(sharedSlow.EventVotes.Single().optionIndex == 1 && sharedSlow.Queries == 1, "one shared host ballot");
+        sync._pageIndex++;
+        sync.Ballots.Clear();
+        sync.Ballots[sharedSlow.Human] = 0;
+        sharedSlow.EventTick(47000);
+        check(sharedSlow.EventVotes.Count == 2 && sharedSlow.EventVotes.Last().optionIndex == 0 &&
+            sharedSlow.Queries == 1, "shared timeout follows on next page of the same event");
         var error = make(VoteMode.Independent, false);
         error.HostClick(1);
         error.Policy = _ => throw new InvalidOperationException("modded tooltip");
@@ -229,6 +322,12 @@ static class CompatibilityChecks
         check(hung.Sent.Count == 0, "no premature host copy");
         hung.Tick(6000);
         check(hung.Sent.Single().Vote == votes.Ballots[hung.Human], "stalled map query follows valid host");
+        var mapRetry = map(VoteMode.Independent);
+        mapRetry.ModelBusy = mapRetry.Thinking = true;
+        mapRetry.Manager.MapSelectionSynchronizer.Ballots[mapRetry.Human] = new(new Coord(2, 0), 1);
+        mapRetry.Tick();
+        mapRetry.Tick(38000);
+        check(mapRetry.Sent.Count == 0 && mapRetry.Queries == 2, "active map retry survives the compatibility watchdog");
         var loading = map(VoteMode.Independent);
         loading.Run.CurrentMapCoord = null;
         loading.Run.CurrentRoom = new MapRoom();

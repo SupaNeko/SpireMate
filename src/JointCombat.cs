@@ -37,6 +37,12 @@ internal sealed partial class Team
             held = null;
         }
 
+        internal void ClearOffer()
+        {
+            offered = 0;
+            Forget();
+        }
+
         // A player's card can resolve while inference is running or while
         // waiting. Include identity, not just indices: a new card can replace
         // the one at hand index zero without changing the action list's shape.
@@ -94,6 +100,7 @@ internal sealed partial class Team
 
         internal void Step(Team[] teams, RunManager rm, ulong localId, ulong now)
         {
+            if (heldTurn != null) { ClearOffer(); return; }
             int eligible = offered;
             offered = 0;
             if (now < nextAction) return;
@@ -172,6 +179,7 @@ internal sealed partial class Team
                         a.Target.Index == pick.Target.Index && ReferenceEquals(a.Target.Object, pick.Target.Object));
                     if (row < 0) return; // stale, never reinterpret a joint row as a personal index
                 }
+                if (capped == 0 && policy.LastTimedOut) team.ReportTimeout(DecisionKind.Combat);
                 team.ExecuteSeat(pcs, row, now);
                 nextAction = team.nextThink;
                 return;

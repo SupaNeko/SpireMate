@@ -9,7 +9,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Combat.cs;../../src/TurnRecheck.cs;../../src/HumanTurns.cs" />
+    <Compile Include="../../src/HostTurn.cs" />
     <Compile Include="../../src/SmartTiming.cs;../../src/DamageWindow.cs;../../src/JointCombat.cs" />
     <Compile Include="../../vendor/Encoder/CombatDecision.cs;../../vendor/Encoder/SpireHost.Driver.Combat/CombatReadiness.cs" />
   </ItemGroup>
+  <Import Project="../Localization/Offline.props"/>
 </Project>

@@ -12,6 +12,7 @@ string config = Path.Combine(folder.FullName, "settings.json");
 try
 {
     var settings = new VoteSettings(config);
+    Expect(settings.ContestRelics && settings.AdjustedCards == 0, "legacy relic and card defaults");
     Expect(settings.RouteMode == VoteMode.FollowHost && !File.Exists(config), "initial default");
     settings.SelectRoute(VoteMode.Independent);
     Expect(new VoteSettings(config).RouteMode == VoteMode.Independent, "remember independent");
@@ -55,12 +56,58 @@ try
     Expect(readOnly.Problem != null && readOnly.SharedEventMode == VoteMode.Independent, "event vote mode stays active after write failure");
     readOnly.SelectRoute(VoteMode.Independent);
     Expect(readOnly.Problem != null && readOnly.RouteMode == VoteMode.Independent, "write failure keeps session preference");
+    readOnly.SetOffset("CARD", -50);
+    Expect(readOnly.Problem != null && readOnly.Offset("CARD") == -50, "read-only session keeps card offsets");
+    File.WriteAllText(config, """{"other":7,"cardOffsets":{"BETA_ONLY":-100,"EMPTY":0,"INVALID":101,"NAN":"abc"},"contestRelics":"no"}""");
+    var prefs = new VoteSettings(config);
+    Expect(prefs.AdjustedCards == 1 && prefs.ContestRelics && !prefs.HostPicksUnknown && prefs.Offset("BETA_ONLY") == -100,
+        "ignore malformed optional fields");
+    prefs.SelectContestRelics(false);
+    prefs.SelectHostPicksUnknown(true);
+    prefs.SetOffset("FUTURE", 111);
+    prefs.SetOffset("NEUTRAL", -5);
+    prefs.SetOffset("NEUTRAL", 0);
+    prefs.SetOffset("VETO", -120);
+    prefs.SetOffset("LESS", -33);
+    prefs.SelectSharedEvent(VoteMode.Independent);
+    prefs.SelectLanguage("ja");
+    var reloaded = new VoteSettings(config);
+    Expect(reloaded.Language == "ja" && reloaded.SharedEventMode == VoteMode.Independent && !reloaded.ContestRelics &&
+        reloaded.AdjustedCards == 4 && reloaded.Offset("BETA_ONLY") == -100 && reloaded.Offset("FUTURE") == 100 &&
+        reloaded.Offset("VETO") == -100 && reloaded.Offset("LESS") == -33 && reloaded.Offset("NEUTRAL") == 0,
+        "sparse preferences persist across runs and branch switches");
+    reloaded.ClearOffsets();
+    reloaded = new VoteSettings(config);
+    Expect(reloaded.AdjustedCards == 0 && !reloaded.ContestRelics && reloaded.HostPicksUnknown && reloaded.Language == "ja" &&
+        JsonDocument.Parse(File.ReadAllText(config)).RootElement.GetProperty("other").GetInt32() == 7,
+        "reset only clears card overrides");
 }
 finally
 {
     File.Delete(config);
     folder.Delete();
 }
+
+var retry = new InferenceRetry();
+retry.Start(2000);
+for (int i = 0; i <= 3; i++)
+{
+    ulong start = 2000UL + 20000UL * (ulong)i;
+    ulong window = 2500UL << i;
+    retry.BeginAttempt(start);
+    Expect(retry.Retries == i && retry.Window == window && !retry.Expired(start - 1) &&
+        !retry.Expired(start + window - 1) && retry.Expired(start + window), "exponential timeout " + i);
+    Expect(retry.Advance(start + window) == (i < 3), "retry cap " + i);
+}
+retry.Start(100000);
+Expect(retry.Retries == 0 && !retry.Expired(102499) && retry.Expired(102500), "fresh window after exhaustion");
+Expect(CardBias.Keep(null, false) && !CardBias.Keep(null, true) && !CardBias.Keep(-100, false) &&
+    CardBias.Keep(100, true) && CardBias.Keep(100, false), "hard endpoints and non-card choices");
+Expect(CardBias.Delta(0) == 0 && CardBias.Delta(-100) == 0 && CardBias.Delta(100) == 0, "finite neutral and endpoints");
+for (int v = -99; v <= 99; v++)
+    Expect(CardBias.Keep(v, false) && !CardBias.Keep(v, true) && float.IsFinite(CardBias.Delta(v)) &&
+        (v == -99 || CardBias.Delta(v - 1) < CardBias.Delta(v)) &&
+        Math.Abs(CardBias.Delta(v) + CardBias.Delta(-v)) < 0.00001, "monotone symmetric bias " + v);
 
 var from = new MapPoint(1, 1, MapPointType.Monster);
 var rest = new MapPoint(2, 0, MapPointType.RestSite);

@@ -3,12 +3,14 @@ param(
     [int]$Floors = 3, [int]$Seconds = 70, [string]$Seed = "SPIREMATE",
     [string]$GameDir = 'D:\steam\steamapps\common\Slay the Spire 2',
     [string]$Scenario = "normal",
+    [ValidateSet("zhs","jpn","eng","zht","kor")] [string[]]$Languages = @("zhs"),
     [ValidateSet("classic","universal")] [string]$Model = "classic",
     [ValidateSet("now","after","mixed","smart","varied","lateSmart")] [string]$Timing = "now",
     [ValidateRange(1,3)] [int]$Mates = 1,
     [ValidateSet("IRONCLAD","SILENT","DEFECT","REGENT","NECROBINDER","FOOL")] [string]$Bot = "IRONCLAD",
     [ValidateSet("IRONCLAD","SILENT","DEFECT","REGENT","NECROBINDER","FOOL")] [string]$Human,
     [string]$ResumeProfile = "",
+    [string]$SettingsProfile = "",
     [ValidateSet("lab","second")] [string]$Lane = "lab",
     [string]$EngineDir = "",
     [switch]$FromPackage,
@@ -48,7 +50,7 @@ if ([IO.Path]::GetFullPath($lab) -eq [IO.Path]::GetFullPath($GameDir)) { throw "
 if ((Test-Path -LiteralPath $lab) -and ((Get-Item -LiteralPath $lab -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe test directory' }
 if (-not (Test-Path $binary)) {
     New-Item -Type Directory -Force $mods | Out-Null
-    Copy-Item "$GameDir\*.exe","$GameDir\*.dll","$GameDir\*.pck","$GameDir\release_info.json" $lab
+    Copy-Item "$GameDir\SlayTheSpire2.exe","$GameDir\*.dll","$GameDir\*.pck","$GameDir\release_info.json" $lab
     Copy-Item "$GameDir\data_sts2_windows_x86_64" $lab -Recurse
 }
 if ((Get-FileHash -LiteralPath "$lab\data_sts2_windows_x86_64\sts2.dll").Hash -ne
@@ -63,10 +65,14 @@ $configuration = if ($release.version -eq 'v0.115.0') { 'Beta' } else { 'Release
 $releaseDriver = Join-Path $PSScriptRoot "Driver\bin\$configuration\net9.0"
 Copy-Item "$releaseDriver\SpireMateHarness.dll","$releaseDriver\SpireMateHarness.json" $driver -Force
 $env:SPIREMATE_TEST_FIXTURE = '1'
+# In both supported builds SentryBootstrap runs before any mod initializer.
+# An empty DSN keeps the isolated fixture from starting the Crashpad helper.
 @'
 [application]
 config/use_custom_user_dir=true
 config/custom_user_dir_name="SpireMateLabHost"
+[sentry]
+config/dsn=""
 [debug]
 file_logging/enable_file_logging=false
 '@ | Set-Content "$lab\override.cfg" -Encoding ascii
@@ -92,15 +98,23 @@ function Start-LabGame([string]$role, [int]$id) {
     $env:APPDATA = Join-Path $logs "profile-$id"
     $profile = "$env:APPDATA\SpireMateLabHost\default\$id"
     New-Item -Type Directory -Force $profile | Out-Null
+    if ($SettingsProfile -and $id -eq 1) {
+        if ($SettingsProfile -notmatch '^\d{4}-\d{6}-\d{3}$') { throw "Invalid preference fixture" }
+        Copy-Item -LiteralPath "$root\.work\logs\$SettingsProfile\profile-1\SpireMateLabHost\settings.json" -Destination "$env:APPDATA\SpireMateLabHost\settings.json"
+    }
     if ($ResumeProfile) {
         if ($ResumeProfile -notmatch '^\d{4}-\d{6}-\d{3}$') { throw "Invalid fixture" }
         Copy-Item "$root\.work\logs\$ResumeProfile\profile-$id\SpireMateLabHost\default\$id\*" $profile -Recurse
     }
-    '{"schema_version":8,"language":"zhs","mod_settings":{"mods_enabled":true},"volume_master":0,"skip_intro_logo":true,"seen_ea_disclaimer":true,"fps_limit":60,"fullscreen":false}' | Set-Content "$profile\settings.save" -Encoding ascii
+    $slot = if ($id -eq 1) { 0 } else { $id - 1000 }
+    $language = if ($slot -lt $Languages.Count) { $Languages[$slot] } else { $Languages[0] }
+    $config = '{"schema_version":8,"language":"zhs","mod_settings":{"mods_enabled":true},"volume_master":0,"skip_intro_logo":true,"seen_ea_disclaimer":true,"fps_limit":60,"fullscreen":false}'
+    $config.Replace('"zhs"', ('"' + $language + '"')) | Set-Content "$profile\settings.save" -Encoding ascii
     $params = @('--headless','--force-steam=off','--audio-driver','Dummy','--log-file',"$logs\$role.log","--mate-lab=$role","--clientId=$id","--floors=$Floors","--test-seed=$Seed","--scenario=$Scenario","--bot=$Bot","--mates=$Mates","--humans=$humans")
     if ($Human) { $params += "--human=$($Human.ToUpperInvariant())" }
     $params += "--mate-timing=$Timing"
     $params += "--mate-model=$Model"
+    $params += "--mate-language=$language"
     if ($Capture) {
         if ($Mode -ne 'local' -or $WithClient) { throw 'Use the local isolated test only for view captures.' }
         $env:SPIREMATE_CAPTURE = $logs
@@ -128,13 +142,22 @@ function Start-LabGame([string]$role, [int]$id) {
 $oldPath = $env:APPDATA
 $env:SPIREMATE_LAB_ENGINE = if ($EngineDir) { [IO.Path]::GetFullPath($EngineDir) } elseif ($ExpectFallback) { Join-Path $logs 'deliberately-missing' } else { $null }
 $running = @()
+function Assert-LabCrashReporterOff([string]$role) {
+    $log = Join-Path $logs "$role.log"
+    if ((Test-Path -LiteralPath $log) -and
+            (Select-String -LiteralPath $log -SimpleMatch 'Sentry: Failed to initialize native SDK' -Quiet)) {
+        throw "The isolated game tried to start its native crash reporter. Check override.cfg before retrying."
+    }
+}
 try {
     $running += Start-LabGame $Mode 1
     if ($humans -gt 1) {
         Start-Sleep -Seconds 3
+        Assert-LabCrashReporterOff $Mode
         $running += Start-LabGame client 1001
         if ($TwoGuests) {
             Start-Sleep -Milliseconds 1150
+            Assert-LabCrashReporterOff client
             $running += Start-LabGame client2 1002
         }
     }
@@ -151,6 +174,7 @@ try {
     }
 }
 Get-ChildItem "$logs\*.log" | ForEach-Object {
+    Assert-LabCrashReporterOff $_.BaseName
     Write-Output $_.Name
     Select-String -Path $_.FullName -Pattern 'SpireMate|Exception|[Dd]esync|[Dd]ivergence' | Select-Object -Last 5 -ExpandProperty Line
 }

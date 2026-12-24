@@ -210,7 +210,7 @@ namespace SpireHost.Driver
 }
 namespace SpireMate
 {
-    static class Caption { public static string Plain(string text) => text; }
+    static class Caption { public static Phrase Reference(EventOption option) => option.GetFormattedText(); }
     static class Entry
     {
         public static readonly List<string> Messages = new();
@@ -252,6 +252,17 @@ namespace SpireMate
         public List<string> Notes { get; } = new();
         public Func<Decision, LegalAction?>? Policy { get; set; }
         public bool Thinking { get; set; }
+        public bool ModelBusy { get; set; }
+        public bool InferenceTimedOut { get; set; }
+        internal HashSet<int>? AllowedCardOptions;
+        internal int? ManualEvent;
+        private bool PrepareEventGains(EventProgress progress, EventOption[] options, out int? manual)
+        {
+            progress.CardChoices = AllowedCardOptions;
+            manual = ManualEvent;
+            return true;
+        }
+        private bool InferencePending(DecisionKind kind) => ModelBusy;
         public int Queries { get; private set; }
         private readonly VoteMode sharedEventMode = events ?? mode;
         private ulong eventAt;
@@ -288,8 +299,7 @@ namespace SpireMate
             selected = Policy?.Invoke(d);
             return !Thinking;
         }
-        private void Note(string text) => Notes.Add(text);
-        private static string T(string zh, string en) => zh;
+        private void Note(Phrase text) => Notes.Add(text.ToString());
         private void Submit(VoteForMapCoordAction action) => Sent.Add(action);
         public void Resolve()
         {

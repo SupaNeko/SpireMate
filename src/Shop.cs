@@ -18,7 +18,7 @@ internal sealed partial class Team
 
 #if STS2_BETA
     private Task<bool>? purchase;
-    private string? receipt;
+    private Phrase? receipt;
     private MerchantRoom? leftShop;
 
     // Beta waits for every seat to finish its own purchases and announce departure.
@@ -32,7 +32,7 @@ internal sealed partial class Team
         {
             bool bought = purchase.IsCompletedSuccessfully && purchase.Result;
             if (purchase.Exception is { } error) Entry.Error(error);
-            Note(bought ? receipt! : T("商店交易未完成", "Shop purchase cancelled"));
+            Note(bought ? receipt! : M("log.cancelled"));
             purchase = null;
             receipt = null;
         }
@@ -71,17 +71,21 @@ internal sealed partial class Team
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            if (!e.IsStocked || !e.EnoughGold || e.Cost < 0 || Rank(e) <= 0) continue;
+            if (!e.IsStocked || !e.EnoughGold || e.Cost < 0) continue;
+            if (Rank(e) <= 0 && !(VoteSettings.Local.HostPicksUnknown &&
+                e is MerchantCardEntry { CreationResult.Card: { } c } && UnknownCard(c))) continue;
             d.Add(Verb.ChooseOption, Seat, GameRef.OfShopEntry(e, i));
         }
         d.Add(Verb.Proceed, Seat);
-        if (!Query(d, out var pick)) return true;
+        bool assisted = FilterGains(d.Actions);
+        LegalAction? pick;
+        if (assisted ? !MenuPick(inv, "term.shop", d.Actions, out pick) : !Query(d, out pick)) return true;
         visitedShop = shop;
         var item = pick?.Verb == Verb.Proceed ? null : (pick?.Source.Object as MerchantEntry)
             ?? d.Actions.Select(a => a.Source.Object).OfType<MerchantEntry>().OrderByDescending(Rank).FirstOrDefault();
         if (item == null)
         {
-            Note(T("离开商店，保留金币", "Leave shop and save gold"));
+            Note(MarkPick(assisted, M("log.noPurchase")));
 #if STS2_BETA
             return FinishPurchase(shop);
 #else
@@ -94,7 +98,7 @@ internal sealed partial class Team
             return FinishPurchase(shop);
         // Match the game's remote handler. Broadcast only to peers and keep the
         // host's task directly, so the sender never pays twice or acts as the host.
-        receipt = PurchaseLabel(item);
+        receipt = MarkPick(assisted, PurchaseLabel(item));
         var message = new MerchantEntryPurchasedMessage { Location = Location, id = id };
         Host.BroadcastMessage(message, Bot.NetId, message.Mode.ToChannelId(), Bot.NetId);
         purchase = sync.PurchaseEntry(Bot, id);
@@ -117,7 +121,7 @@ internal sealed partial class Team
             Send(new GoldLostMessage { goldLost = item.Cost, location = Location });
             Send(reward);
         }
-        Note(PurchaseLabel(item));
+        Note(MarkPick(assisted, PurchaseLabel(item)));
         nextThink = Godot.Time.GetTicksMsec() + 950;
 #endif
         return true;

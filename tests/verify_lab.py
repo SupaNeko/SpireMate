@@ -20,7 +20,8 @@ def match(pattern: str, log: str):
 
 
 def digest(records: list[dict]) -> str:
-    data = "|".join("{Number}:{Id}:{Floor}:{Turn}:{Text}".format(**n) for n in records)
+    # Players can read entirely different languages while sharing the same notices.
+    data = "|".join("{Number}:{Id}:{Floor}:{Turn}:".format(**n) + (n.get("Payload") or n["Text"]) for n in records)
     return hashlib.sha256(data.encode("utf-8")).hexdigest().upper()[:12]
 
 
@@ -51,6 +52,208 @@ def verify_events(args, host, logs, entries):
                 "Did not return to independent voting on the next vanilla event")
     require(host.count("SpireNet Event ") == args.mates, "Unexpected model use on modded or vanilla event")
     print(f"Verified {len(effects)} event effects per peer, fallback route and restored independent votes")
+
+
+def verify_play_pause(args, host, logs):
+    if args.scenario != "pause":
+        return
+    transitions = re.findall(r"AI combat (paused|resumed) host=\d+ seats=(\d+)", host)
+    require(transitions == [(state, str(args.mates)) for state in ["paused", "resumed"] * 2],
+            "expected two complete host holds for every AI")
+    sections = re.split(r"AI combat (?:paused|resumed) host=", host)
+    require("LAB pause human played " in sections[1] and "LAB pause host ending" in sections[3],
+            "missing the host's play or end while held")
+    require(all("LAB pause AI action=" not in sections[i] for i in (1, 3)), "AI acted while paused")
+    require("LAB pause AI action=" in sections[2] and "LAB pause automatic release" in sections[4],
+            "AI failed to act after manual release or host end did not release the AI")
+    require(re.findall(r"LAB pause clicked stop=(True|False)", host) == ["True", "False", "True"],
+            "wrong character bubble actions")
+    for role, log in logs.items():
+        require("Attempt to disconnect a nonexistent connection" not in log, f"{role} bad signal cleanup")
+        if role.startswith("client"):
+            require(log.count("LAB pause guest status only") == log.count("LAB pause guest resumed") == 2 and
+                    "LAB pause clicked" not in log, f"{role} wrong guest status or permissions")
+
+
+def verify_card_help(args, host, logs, entries):
+    if args.scenario in {"unknownChain", "gainChain", "unknownShop", "unknownTemp"}:
+        for role, log in logs.items():
+            if role.startswith("client"):
+                require("LAB unknown guest read-only" in log and "LAB unknown host click" not in log,
+                        "required pick not host-only")
+            if args.scenario in {"unknownChain", "gainChain"}:
+                for marker in ("safe button=1", "bundle ok", "grid count=", "forced removal mirror ok", "fixed and gold ok"):
+                    require(log.count("LAB gain " + marker) == args.mates, f"{role} incorrect or missing {marker}")
+            if args.scenario == "unknownTemp":
+                require(log.count("LAB unknown temporary player=") >= 2, "missing temporary card prompts")
+        count = host.count("LAB unknown host click player=")
+        if args.scenario in {"unknownChain", "gainChain"}:
+            require(sum('"log.mandatory"' in (n.get("Payload") or "") for n in entries) == args.mates,
+                    "missing unavoidable pick explanation or false positive")
+            if args.build == "v0.115.0":
+                require(host.count("LAB gain optional bundle skipped player=") == args.mates,
+                        "did not decline a vetoed optional bundle")
+        if args.scenario == "unknownShop":
+            prices = re.findall(r"LAB unknown shop price=(\d+)", host)
+            require(count == args.mates == len(prices) and
+                    sorted(prices) == sorted(re.findall(r"Shop MerchantCardEntry cost (\d+)", host)),
+                    "wrong shop price or wrong item")
+        elif args.scenario == "unknownChain":
+            require(count == 5 * args.mates, "expected event, bundle, grid, confirm, and fixed reward")
+        elif args.scenario == "unknownTemp":
+            require(count >= 2 and count == host.count("LAB unknown temporary player="),
+                    "a temporary card was vetoed or automatically selected")
+        else:
+            require(count == 0, "known automatic selections requested help")
+        return
+    if args.scenario in {"unknown", "unknownVeto", "unknownOff"}:
+        manual = args.scenario != "unknownOff"
+        for role, log in logs.items():
+            require(log.count("LAB unknown injected player=") == args.mates, f"{role} missing modded reward")
+            if role.startswith("client"):
+                require("LAB unknown guest read-only" in log and "LAB unknown host click" not in log,
+                        f"{role} unknown-card control was not host-only")
+        result = re.findall(r"LAB unknown resolved player=(\d+) card=(\w+) manual=(\w+)", host)
+        require(len(result) == args.mates and all(mode == str(manual) for _, _, mode in result),
+                "missing or duplicate unknown-card result")
+        clicks = re.findall(r"LAB unknown host click player=(\d+) waited=(\d+) index=(-?\d+)", host)
+        notes = [n for n in entries if '"assist.record"' in (n.get("Payload") or "")]
+        if manual:
+            require("LAB unknown closed while waiting" in host and all(int(ms) >= 5600 for _, ms, _ in clicks),
+                    "closing F8 or the ordinary timeout resolved a required pick")
+            require(sorted(x[0] for x in clicks) == sorted(x[0] for x in result) and len(notes) == args.mates,
+                    "host choices and journal actions differed")
+            require(all((card == "LAB_SPARK") == (args.scenario == "unknown") for _, card, _ in result),
+                    "mismatched mod-card eligibility")
+            require("SpireNet CardReward " not in host, "inference took over a required answer")
+        else:
+            require(not clicks and not notes, "automatic choice requested intervention")
+        return
+    if args.scenario == "veto":
+        match(r"LAB Outrage veto player=\d+ picked=(?!OUTRAGE)\w+", host)
+        return
+    if args.scenario not in {"choiceAuto", "choiceAssist", "choiceRecover", "brain", "brainAuto", "brainAssist"}:
+        return
+    assisted = [n for n in entries if '"assist.record"' in (n.get("Payload") or "")]
+    brain = args.scenario.startswith("brain")
+    seats = re.findall(r"Controlling \w+ AI=(\d+)", host)
+    if brain:
+        for seat in seats:
+            branches = re.findall(rf"Event BRAIN_LEECH player={seat} .* -> BRAIN_LEECH.pages.INITIAL.options.(\w+)", host)
+            require(len(branches) == 2, f"{seat} did not finish both event visits")
+            if args.scenario != "brainAuto":
+                require(branches == ["SHARE_KNOWLEDGE", "RIP"], f"{seat} missed one of the two branches")
+        require("Event waiting " not in host, "A Brain Leech handler stalled")
+    else:
+        match(r"using potion POWER_POTION", host)
+        require(len(re.findall(r"Choice \d+ FromChooseACardScreen:", host)) >= args.mates + 1,
+                "Toolbox or Power Potion did not receive a result")
+    if args.scenario in {"choiceAuto", "brain", "brainAuto"}:
+        require(not assisted, "Normal play recorded a manual answer")
+        return
+    for role, log in logs.items():
+        if role.startswith("client"):
+            require("LAB help guest read-only" in log and "Card help available" not in log, "Guest control leak")
+    displayed = re.findall(r"LAB help UI player=(\d+) id=(\d+) source=(\w*) cards=(\d+) optional=(\w+)", host)
+    if brain:
+        require(len(displayed) == 2 * args.mates, "Missing an event prompt")
+        require("LAB help invalidated changed offer" in host, "The stale button was not invalidated")
+        for seat in seats:
+            require(any(s == seat and source == "BRAIN_LEECH" and count == "5" and skip == "False"
+                        for s, _, source, count, skip in displayed), "Mandatory 1-of-5 grid was not offered")
+    else:
+        donor = 1 if args.humans == 1 else 1001
+        match(rf"Player {donor} using potion POWER_POTION", host)
+        require(sum(x[2:] == ("TOOLBOX", "3", "False") for x in displayed) == args.mates,
+                "Unexpected Toolbox prompt")
+        require(any(x[2:] == ("POWER_POTION", "3", "True") for x in displayed), "Missing potion skip")
+    expired = re.findall(r"LAB help expired id=(\d+) player=(\d+) clicked=(\w+)", host)
+    clicked = str(args.scenario != "choiceRecover")
+    require(sorted(expired) == sorted((i, s, clicked) for s, i, *_ in displayed), "Stale choice or duplicate answer")
+    if args.scenario == "choiceRecover":
+        require(not assisted and " assisted player=" not in host, "Browsing F8 took over a recovered choice")
+    else:
+        require(len(displayed) == len(assisted), "Not exactly one F8 record for each intervention")
+        require(all(n["Kind"] == (2 if brain else 3) for n in assisted), "Wrong journal page")
+        for seat, choice, *_ in displayed:
+            pattern = rf"Choice {choice} [^\r\n]+ assisted player={seat}\b"
+            require(len(re.findall(pattern, host)) == 1, "No matching answer or duplicate submission")
+    require("Inference exhausted" not in host, "Expected a host response or model recovery before exhaustion")
+    print(f"Verified {len(displayed)} delayed card prompts, {len(assisted)} one-shot host answers")
+
+
+def verify_settings(args, host, logs, entries):
+    if args.scenario == "weights":
+        for floor in range(1, min(4, args.floors)):
+            match(rf"LAB reward verified floor={floor} player=\d+ offered=\d+ index=", host)
+        if args.floors >= 4 and not args.fallback:
+            match(r"LAB reward bias applied cards=[1-9]", host)
+    if args.scenario in {"settings", "weights"} and "local" in logs:
+        require("LAB settings menu pass" in host, "Did not test preferences through main menu")
+        groups = 10 if args.build == "v0.115.0" else 9
+        match(rf"LAB settings cards groups={groups} multi=\w+", host)
+    if args.scenario in {"timeout", "timeoutFast", "timeoutLoad"}:
+        require(args.floors == 5, "Run all four timeout fixture events")
+        for seat in re.findall(r"Controlling \w+ AI=(\d+)", host):
+            for floor in (1, 3):
+                for role, log in logs.items():
+                    require(log.count(f"LAB timeout bubble floor={floor} player={seat} ") == 1,
+                            f"{role} missing or replayed timeout bubble")
+                    require(log.count(f"LAB F8 verified floor={floor} player={seat}") == 1,
+                            f"{role} F8 did not display the timeout")
+                records = [n for n in entries if n["Floor"] == floor and str(n["Id"]) == seat]
+                require(sum('"timeout.follow"' in (n.get("Payload") or "") for n in records) == 1,
+                        "Timeout missing or duplicated in F8")
+                require(sum('"vote.timeoutFollow"' in (n.get("Payload") or "") for n in records)
+                        == (2 if floor == 1 else 1), "Timeout did not follow the host's pages")
+            choices = re.findall(rf"Event COLOSSAL_FLOWER player={seat} .* -> (\S+) compatibility=inference-timeout", host)
+            match(rf"Event JUNGLE_MAZE_ADVENTURE player={seat} .*JOIN_FORCES compatibility=inference-timeout", host)
+            require(choices == re.findall(r"LAB human floor=1 event=COLOSSAL_FLOWER option=(\S+)", host)
+                    and len(choices) == 2 and choices[0].endswith("REACH_DEEPER_1")
+                    and choices[1].endswith("EXTRACT_CURRENT_PRIZE_2"), "Repeated or missed an HP payment")
+        for floor in (1, 3):
+            require(host.count(f"LAB exhausted floor={floor} retries=3") == args.mates, "Incorrect retry budget")
+        for floor, retries in ((2, 0), (4, 2)):
+            require(host.count(f"LAB recovered floor={floor} retries={retries}") == args.mates, "Model did not restart")
+        for attempt, ms, count in ((1, 5000, 3), (2, 10000, 3), (3, 20000, 2)):
+            pattern = rf"Inference retry {attempt}/3 role=\w+ kind=Event stage=(?:load|score) timeoutMs={ms}\b"
+            require(len(re.findall(pattern, host)) == count * args.mates, "Wrong timeout sequence")
+        if args.scenario == "timeoutLoad":
+            require(host.count("kind=Event stage=load") == 3 * args.mates, "Load timer did not retry")
+    if args.scenario == "retryRooms":
+        require(args.floors == 6, "Run the five-room fixture")
+        for kind in ("Shop", "Map", "Rest", "CardSelect", "Treasure", "Event", "CardReward"):
+            match(rf"LAB rooms kind={kind} retries=1 exhausted=False", host)
+        exhausted = match(r"LAB rooms kind=Combat retries=3 exhausted=True", host)
+        match(r"SpireNet (PlayCard|EndTurn|UsePotion)", host[exhausted.end():])
+        for role, log in logs.items():
+            require("LAB timeout bubble floor=5" in log and "LAB F8 verified floor=5" in log,
+                    f"Missing combat timeout on {role}")
+        require(any(n["Kind"] == 3 and '"timeout.rules"' in (n.get("Payload") or "") for n in entries),
+                "Combat timeout missing from battle page")
+    if args.scenario in {"remember", "reopen"}:
+        visible = 2 if args.build == "v0.115.0" else 1
+        match(rf"LAB preferences across runs shown={visible} saved=2", host)
+        match(r"routes=FollowHost sharedEvents=Independent", host)
+    if args.scenario in {"yield", "courtesy", "remember", "reopen"}:
+        for floor in range(1, args.floors):
+            taken = set()
+            for log in logs.values():
+                index = match(rf"LAB reserved floor={floor} player=\d+ index=(skip|\d+)", log)[1]
+                if index != "skip":
+                    taken.add(index)
+            chunks = host.split(f"Floor {floor}: TreasureRoom")
+            require(len(chunks) == args.mates + 1, f"Wrong number of treasure entrances {floor}")
+            interval = chunks[-1].split(f"Floor {floor + 1}:")[0]
+            voted = re.findall(r"Treasure vote player=(\d+) index=(\d+) ", interval)
+            yielded = re.findall(r"Treasure yield player=(\d+) ", interval)
+            require(len({s for s, _ in voted} | set(yielded)) == len(voted) + len(yielded) == args.mates,
+                    f"Missing or repeated AI vote on floor {floor}")
+            require(not any(index in taken for _, index in voted), "AI contested a reserved relic")
+            require(len(yielded) == (args.mates if args.scenario == "yield" and taken else 0),
+                    "AI did not skip only when all relics were taken")
+        require(sum('"chest.yield"' in (n.get("Payload") or "") for n in entries)
+                == host.count("Treasure yield player="), "Skipped chest not recorded")
 
 
 def verify_chests(args, host, logs, entries):
@@ -280,6 +483,15 @@ def check(args):
         records = match(r"LAB log (\d+) digest=(\w+) names=([^\r\n]+)", log)
         require(len(records[3].split(",")) == args.mates, f"{role} lost AI seats")
         observed.add((final[1], records.groups()))
+        if args.scenario == "resumeAlerts":
+            require(args.resume is not None and "load" in logs, "Resume the timeout fixture with -Mode load")
+            match(rf"LAB timeout history restored={2 * args.mates} popups=0", log)
+        if args.scenario == "language":
+            match(r"LAB language playback pass (?:ja|en|zh) seat=\d+ action=\d+", log)
+            if role == "local":
+                match(r"LAB language menu pass ", log)
+            for ui, verb in (("zh", "打出"), ("ja", "カードを使用"), ("en", "Play")):
+                match(rf"LAB translated game=\w+ ui={ui} id=\d+ {verb}", log)
         if args.scenario == "fool":
             match(r"LAB Fool status 可用箭矢 \d+ / [1-9]\d* +· +旋律 [1-3] / 3", log)
         if args.scenario == "rooms" and args.floors >= 6:
@@ -317,6 +529,14 @@ def check(args):
     if args.timing:
         verify_timing(args, host, logs, journal)
     entries = journal["Records"]
+    verify_play_pause(args, host, logs)
+    verify_card_help(args, host, logs, entries)
+    verify_settings(args, host, logs, entries)
+    if args.scenario == "language":
+        structured = [n["Payload"] for n in entries if n.get("Payload")]
+        require(structured and all(len(t.encode("utf8")) <= 1023 for t in structured), "Invalid localization payload")
+        require(any('"log.play"' in t for t in structured), "No translated card play")
+        require(any('"map.vote"' in t for t in structured), "No translated map vote")
     count, checksum, names = next(iter(observed))[1]
     require(len(entries) == int(count) and digest(entries) == checksum, "History incomplete at vanilla checkpoint")
     if args.scenario in {"rolls", "early", "shortage", "empty"}:
@@ -339,7 +559,7 @@ def check(args):
             require(len(before["Records"]) == int(initial[1]) and
                     entries[:len(before["Records"])] == before["Records"], "Stored journal did not survive load")
     if args.scenario == "removal":
-        for text in ("商店  移除卡牌", "选择移除", "移除卡牌  "):
+        for text in (("商店  卡牌移除服务", "商店  移除卡牌"), "选择移除", "移除卡牌  "):
             require(sum(n["Text"].startswith(text) for n in entries) == args.mates, "Missing removal journal entry")
     if args.scenario == "delayed":
         require("LAB early map request" in host, "Did not exercise early map input")

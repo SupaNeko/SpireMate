@@ -61,6 +61,7 @@ internal static class ViewerProbe
             return;
         }
         if (!box.IsVisibleInTree()) return;
+        if (LanguageProbe.Enabled) { LanguageProbe.Check(root, Click); return; }
         if (CommandLineHelper.GetValue("scenario") is "timing" or "tutor" || SmartProbe.Enabled)
         {
             TimingProbe.ReadStatus(root);

@@ -15,16 +15,14 @@ internal static partial class LobbyUI
     private static Action? commit;
 
     private static string ModelTitle(RunModel model) => model == RunModel.Universal
-        ? L("团队 Universal", "Universal") : L("经典 SpireNet", "Classic");
+        ? Locale.T("model.universal") : Locale.T("model.classic");
 
     private static OptionButton ModelPicker(Control row, NCharacterSelectScreen screen, StartRunLobby lobby)
     {
-        Ui.Text(row, L("本局模型", "Run model"), 18);
         var picker = new OptionButton
         {
             Name = "MateModel", CustomMinimumSize = new(193, 42),
-            TooltipText = L("全队共用，准备后锁定，续局沿用。\n经典 SpireNet 使用各职业的独立模型。\n团队 Universal 根据全队手牌和场面决定 AI 的行动顺序。",
-                "One model for all AI. Locked when ready and restored on resume.\nClassic uses a specialist for each character.\nUniversal uses the entire team's hands and board to coordinate AI actions.")
+            TooltipText = Locale.T("model.help")
         }.Into(row);
         Ui.Style(picker, true, 18);
         picker.GetPopup().AddThemeFontOverride("font", Ui.Font);
@@ -59,8 +57,9 @@ internal static partial class LobbyUI
         var count = Ui.Text(head, "", 19, Ui.White, true);
         count.CustomMinimumSize = new(215, 0);
         var preferences = Ui.Row(head, 12);
+        var modelLabel = Ui.Text(preferences, Locale.T("model.title"), 18);
         var modelPicker = ModelPicker(preferences, screen, lobby);
-        var lockVotes = VotePickers(preferences, () => screen.Lobby == lobby && Lobby.CanEdit(lobby));
+        Action<bool> lockSettings = null!;
         var list = Ui.Column(content);
         bool open = local;
         bool locked = false;
@@ -83,18 +82,17 @@ internal static partial class LobbyUI
             bool ready = !Lobby.CanEdit(lobby);
             int limit = Math.Min(lobby._maxPlayers, 4);
             bool full = lobby.Players.Count >= limit || bots.Length >= Lobby.Capacity;
-            count.Text = L($"AI 队友  {bots.Length}    ·    队伍 {lobby.Players.Count}/{limit}",
-                $"AI  {bots.Length}    ·    Party {lobby.Players.Count}/{limit}");
+            count.Text = Locale.T("lobby.count", bots.Length, lobby.Players.Count, limit);
             preferences.Visible = bots.Length > 0;
             modelPicker.Disabled = ready;
             if (modelPicker.Selected != (int)Journal.Model) modelPicker.Select((int)Journal.Model);
-            lockVotes(ready);
+            lockSettings(ready);
             add!.Disabled = ready || full;
-            add.Text = full ? L("已满员", "Full") : L("＋ 添加搭子", "+ Add AI");
+            add.Text = full ? Locale.T("lobby.full") : Locale.T("lobby.add");
             fold!.Visible = bots.Length > 0;
             if (ready && !locked) open = false;
             list.Visible = open && bots.Length > 0;
-            fold.Text = list.Visible ? L("收起", "Close") : ready ? L("查看", "View") : L("管理搭子", "Manage");
+            fold.Text = list.Visible ? Locale.T("lobby.collapse") : ready ? Locale.T("lobby.view") : Locale.T("lobby.manage");
             if (!rebuild && key == roster && locked == ready) return;
             locked = ready;
             roster = key;
@@ -109,9 +107,9 @@ internal static partial class LobbyUI
                 var name = new LineEdit
                 {
                     Name = "MateName" + number, Text = Journal.Name(id), MaxLength = 16,
-                    PlaceholderText = L("自定义名称", "Name"), Editable = !locked,
+                    PlaceholderText = Locale.T("lobby.name"), Editable = !locked,
                     CustomMinimumSize = new(213, 42), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-                    TooltipText = L("最多 16 个字符，回车或移出焦点后同步给全队", "Up to 16 characters. Press Enter or click away to save.")
+                    TooltipText = Locale.T("lobby.nameHelp")
                 }.Into(row);
                 Ui.Type(name, 18);
                 name.AddThemeStyleboxOverride("normal", Ui.Surface("0C1721", Ui.Edge));
@@ -128,7 +126,7 @@ internal static partial class LobbyUI
                 var chooser = new OptionButton
                 {
                     Name = "MateClass" + number, CustomMinimumSize = new(190, 42),
-                    Disabled = locked || roles.Length < 2, TooltipText = L("选择搭子的职业", "Select an AI character")
+                    Disabled = locked || roles.Length < 2, TooltipText = Locale.T("lobby.character")
                 }.Into(row);
                 Ui.Style(chooser);
                 chooser.GetPopup().AddThemeFontOverride("font", Ui.Font);
@@ -143,15 +141,14 @@ internal static partial class LobbyUI
                 var timing = new OptionButton
                 {
                     Name = "MateTiming" + number, CustomMinimumSize = new(168, 42), Disabled = locked,
-                    TooltipText = L("AI 先打 · 与真人同时行动。\nAI 后打 · 等所有真人结束回合。\n智能配合 · 根据真人可出的手牌和场面，最多等 5 秒。真人出牌后重新判断。\n三种模式都由 AI 自己决定出什么牌。",
-                        "Act now · Play alongside humans.\nAfter humans · Wait for all active humans to finish.\nSmart · Consider playable human cards and the board. Wait up to 5s and reassess after a human play.\nThe AI chooses every action.")
+                    TooltipText = Locale.T("timing.help")
                 }.Into(row);
                 Ui.Style(timing, size: 18);
                 timing.GetPopup().AddThemeFontOverride("font", Ui.Font);
                 timing.GetPopup().AddThemeFontSizeOverride("font_size", 18);
-                timing.AddItem(L("AI 先打", "Act now"));
-                timing.AddItem(L("AI 后打", "After humans"));
-                timing.AddItem(L("智能配合", "Smart"));
+                timing.AddItem(Locale.T("timing.now"));
+                timing.AddItem(Locale.T("timing.after"));
+                timing.AddItem(Locale.T("timing.smart"));
                 timing.Select((int)Journal.TimingFor(id));
                 timing.ItemSelected += index =>
                 {
@@ -159,7 +156,7 @@ internal static partial class LobbyUI
                     if (index is 0 or 1 or 2) Journal.SetTiming(lobby, id, (CombatTiming)index);
                     timing.Select((int)Journal.TimingFor(id));
                 };
-                var remove = Ui.Button(L("移除", "Remove"), () =>
+                var remove = Ui.Button(Locale.T("lobby.remove"), () =>
                 {
                     if (screen.Lobby != lobby) return;
                     Lobby.Remove(lobby, id);
@@ -168,7 +165,7 @@ internal static partial class LobbyUI
                 remove.Name = "RemoveAI" + number;
                 remove.Disabled = locked || (local && bots.Length == 1);
                 remove.AddThemeColorOverride("font_color", new Color(Ui.Ember));
-                if (local && bots.Length == 1) remove.TooltipText = L("本地组队至少保留一位搭子", "Local co-op needs at least one AI.");
+                if (local && bots.Length == 1) remove.TooltipText = Locale.T("lobby.keepOne");
             }
         }
 
@@ -182,9 +179,18 @@ internal static partial class LobbyUI
             Refresh(true);
         }, 19, true).Into(head);
         add.Name = "ToggleAI";
-        add.TooltipText = L("每名 AI 占一个位置，请给好友预留空位", "Each AI uses one slot. Leave room for friends.");
+        add.TooltipText = Locale.T("lobby.slotHelp");
         fold = Ui.Button("", () => { commit?.Invoke(); open = !open; Refresh(); }, 18).Into(head);
         fold.Name = "ManageAI";
+        lockSettings = SettingsWindow.Launch(screen, preferences, () => screen.Lobby == lobby && Lobby.CanEdit(lobby), () =>
+        {
+            modelLabel.Text = Locale.T("model.title");
+            modelPicker.TooltipText = Locale.T("model.help");
+            modelPicker.SetItemText(0, ModelTitle(RunModel.Classic));
+            modelPicker.SetItemText(1, ModelTitle(RunModel.Universal));
+            add.TooltipText = Locale.T("lobby.slotHelp");
+            Refresh(true);
+        });
         Refresh(true);
         var timer = new Timer { WaitTime = 0.3, Autostart = true }.Into(bar);
         timer.Timeout += () => { if (bar.IsVisibleInTree()) Refresh(); };

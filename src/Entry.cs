@@ -3,6 +3,7 @@ extern alias beta;
 #endif
 using System;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Modding;
@@ -25,20 +26,25 @@ public static class Entry
     public static void Initialize()
     {
         var build = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo;
+        var mac = OperatingSystem.IsMacOS();
+        var arch = RuntimeInformation.ProcessArchitecture;
+        var profile = GameBuilds.Identify(build?.Version, build?.Commit, build?.MainAssemblyHash ?? 0, mac, arch);
 #if STS2_BETA
-        if (build is not { Version: "v0.115.0", MainAssemblyHash: 241414375 })
+        if (build == null || profile != GameBuild.Beta)
 #else
-        if (build is { Version: "v0.115.0", MainAssemblyHash: 241414375 })
+        if (profile == GameBuild.Beta)
         {
             StartBeta();
             return;
         }
-        if (build is not { Version: "v0.111.1", MainAssemblyHash: 28247836 })
+        if (build == null || profile != GameBuild.Stable)
 #endif
         {
-            Info($"Unsupported game build {build?.Version ?? "unknown"} ({build?.MainAssemblyHash}). AI disabled.");
+            Info($"Unsupported game build {build?.Version ?? "unknown"} ({build?.MainAssemblyHash}) " +
+                $"commit={build?.Commit} macOS={mac} arch={arch}. AI disabled.");
             return;
         }
+        if (mac) Info($"macOS preview arch={arch} build={build.Version} commit={build.Commit} hash={build.MainAssemblyHash}");
         var h = new Harmony("spiremate.coop");
         try
         {

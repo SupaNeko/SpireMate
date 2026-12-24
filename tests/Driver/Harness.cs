@@ -16,6 +16,7 @@ public static class Harness
     public static void Initialize()
     {
         if (Environment.GetEnvironmentVariable("SPIREMATE_TEST_FIXTURE") != "1") return;
+        UnknownProbe.Register();
         new Harmony("spiremate.fixture").PatchAll(Assembly.GetExecutingAssembly());
         Entry.Info("LAB external driver active");
     }

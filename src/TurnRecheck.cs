@@ -18,7 +18,7 @@ internal sealed partial class Team
     {
         internal readonly Task End = end;
         internal Task? Undo;
-        internal string Reason = "";
+        internal Phrase Reason = "";
         internal uint? LastActionId;
         internal ulong NextProbe;
         internal int Energy, Stars;
@@ -66,7 +66,7 @@ internal sealed partial class Team
         endedTurn = watch;
         nextThink = now + 70;
         Entry.Info($"Turn {turn} end");
-        BattleNote(T("结束回合", "End turn"));
+        BattleNote(M("log.end"));
     }
 
     // Return true while the seat must remain idle. The only action allowed here
@@ -96,7 +96,7 @@ internal sealed partial class Team
             if (watch.Undo?.IsCompletedSuccessfully == true)
             {
                 Entry.Info($"Turn {turn} resumed player={Bot.NetId}: {watch.Reason}");
-                BattleNote(T("撤销结束回合  ·  ", "Undo end turn  ·  ") + watch.Reason);
+                BattleNote(M("log.undo", watch.Reason));
             }
             // Rebuild the decision using live state. Keep this turn's play limit.
             return false;
@@ -130,31 +130,31 @@ internal sealed partial class Team
         return true;
     }
 
-    private string? NewOpportunity(TurnEnd watch, PlayerCombatState pcs)
+    private Phrase? NewOpportunity(TurnEnd watch, PlayerCombatState pcs)
     {
         CardModel? lastCard = null;
         foreach (var legal in decision.Actions)
         {
             if (legal.Verb == Verb.UsePotion && Bot.PotionSlots[legal.Source.Index] is { } potion &&
                 potion.Owner == Bot && !watch.Potions.Contains(potion))
-                return T("药水可用了  ", "Potion available  ") + Title(potion);
+                return M("log.potionReady", Title(potion));
             if (legal.Verb != Verb.PlayCard) continue;
             var card = legal.Source.Card;
             // Enumeration groups the legal targets of one card consecutively.
             if (card.Owner != Bot || ReferenceEquals(card, lastCard)) continue;
             lastCard = card;
             if (!watch.Cards.TryGetValue(card, out var old))
-                return T("现在可以打出  ", "Can now play  ") + Title(card);
+                return M("log.playable", Title(card));
             var cost = CostAndLevel(card);
-            if (cost.Level > old.Level) return T("手牌已升级  ", "Card upgraded  ") + Title(card);
+            if (cost.Level > old.Level) return M("log.cardUpgraded", Title(card));
             if (cost.Energy < old.Energy || cost.Stars < old.Stars)
-                return T("费用降低  ", "Lower cost  ") + Title(card);
+                return M("log.lowerCost", Title(card));
         }
-        if (lastCard != null && pcs.Energy > watch.Energy) return T("获得能量", "Gained energy");
-        if (lastCard != null && pcs.Stars > watch.Stars) return T("获得星星", "Gained stars");
+        if (lastCard != null && pcs.Energy > watch.Energy) return M("log.energy");
+        if (lastCard != null && pcs.Stars > watch.Stars) return M("log.stars");
         if (lastCard != null && watch.Damage != null &&
             DamageWindow.Read(context.State, Bot, decision.Actions).ImprovedFrom(watch.Damage))
-            return T("攻击获得增伤", "Attack boost available");
+            return M("log.boost");
         return null;
     }
 }

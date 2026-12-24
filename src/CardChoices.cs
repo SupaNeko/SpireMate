@@ -61,7 +61,9 @@ internal sealed partial class Team
             Cancelable = prefs.Cancelable, CanSkip = min == 0, RequireManualConfirmation = prefs.RequireManualConfirmation,
             Prefs = single ? null : prefs, Pile = pile?.Type, OptionPicked = new int[options.Length],
             Enchantment = args.OfType<EnchantmentModel>().FirstOrDefault(), EnchantmentAmount = args.OfType<int>().FirstOrDefault(),
-            SourceModel = args.OfType<AbstractModel>().FirstOrDefault(), InCombat = CombatManager.Instance.IsInProgress,
+            SourceModel = args.OfType<AbstractModel>().FirstOrDefault() ??
+                filter?.Target as MegaCrit.Sts2.Core.Models.Relics.DollysMirror,
+            InCombat = CombatManager.Instance.IsInProgress,
             ContextKind = args.OfType<PlayerChoiceContext>().FirstOrDefault() switch
             {
                 GameActionPlayerChoiceContext => ChoiceContextKind.GameAction,
@@ -94,9 +96,11 @@ internal sealed partial class Team
             {
                 bool remove = ctx.Kind is CardSelectKind.DeckTransform or CardSelectKind.DeckRemoval or CardSelectKind.HandDiscard
                     || ctx.Prefs?.Prompt?.LocEntryKey is "TO_REMOVE" or "TO_DISCARD" or "TO_EXHAUST";
-                if (ctx.Picked.Count >= ctx.MinSelect && (ctx.Picked.Count > 0 || remove)) break;
-                index = Enumerable.Range(0, options.Count).Where(i => ctx.OptionPicked[i] == 0)
-                    .OrderByDescending(i => (remove ? -1 : 1) * CardRank(options[i])).FirstOrDefault(-1);
+                bool reward = IsRewardSelection(d);
+                if (ctx.Picked.Count >= ctx.MinSelect && (ctx.Picked.Count > 0 || remove)
+                    && (!reward || d.Actions.Any(a => a.Verb != Verb.SelectCard))) break;
+                index = d.Actions.Where(a => a.Verb == Verb.SelectCard).Select(a => a.Source.Index)
+                    .OrderByDescending(i => reward ? RewardRank(options[i]) : (remove ? -1 : 1) * CardRank(options[i])).FirstOrDefault(-1);
                 if (index < 0) break;
             }
             ctx.Picked.Add(options[index]);

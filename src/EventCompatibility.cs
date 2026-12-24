@@ -45,6 +45,10 @@ internal sealed partial class Team
         internal ulong? ReadySince;
         internal ulong? BlockedSince;
         internal bool Reported;
+        internal bool FollowAfterTimeout;
+        internal HashSet<int>? CardChoices;
+        internal bool HostVote;
+        internal bool Allows(int index) => CardChoices == null || CardChoices.Contains(index);
         internal string? Reason;
     }
 
@@ -70,27 +74,22 @@ internal sealed partial class Team
         return true;
     }
 
-    private static bool CanUseFallback(EventModel ev, int index)
+    private static bool CanUseFallback(EventModel ev, int index, bool exactRepeat = false)
     {
         if ((uint)index >= EventIndexLimit || index >= ev.CurrentOptions.Count) return false;
         var option = ev.CurrentOptions[index];
-        if (!Clickable(option) || option.WasChosen) return false;
+        if (!Clickable(option) || option.WasChosen && !exactRepeat) return false;
         try { return option.WillKillPlayer?.Invoke(ev.Owner!) != true; }
         catch (Exception) { return false; } // Unknown safety, never guess.
     }
 
     // An option in a shared vote is applied at that exact index on every seat.
     // An independent choice must instead be matched on this bot's own page.
-    private int CompatibleOption(EventProgress progress, ulong now, uint? hostVote, out string label)
+    private int? CompatibleOption(EventProgress progress, ulong now, uint? hostVote, out Phrase? label)
     {
-        label = "";
+        label = null;
         var ev = progress.Model;
         var sync = Manager.EventSynchronizer;
-        var legal = Enumerable.Range(0, Math.Min(EventIndexLimit, ev.CurrentOptions.Count))
-            .Where(i => sync.IsShared ? sync.Events.All(e => CanUseFallback(e, i)) : CanUseFallback(ev, i))
-            .ToArray();
-        if (legal.Length == 0) return -1;
-
         int match = -1;
         bool wait;
         if (sync.IsShared)
@@ -105,13 +104,33 @@ internal sealed partial class Team
             wait = !recorded && !host.IsFinished;
             if (recorded) match = MatchPersonalOption(ev, history![progress.Step]);
         }
+        // Reusable buttons can keep WasChosen set. Only click one again if
+        // the host explicitly chose it again at this step of a timed-out event.
+        if (progress.FollowAfterTimeout && wait) return null;
+        bool Safe(int index)
+        {
+            if (!progress.Allows(index)) return false;
+            bool repeat = progress.FollowAfterTimeout && index == match;
+            return sync.IsShared ? sync.Events.All(e => CanUseFallback(e, index, repeat)) :
+                CanUseFallback(ev, index, repeat);
+        }
+        var legal = Enumerable.Range(0, Math.Min(EventIndexLimit, ev.CurrentOptions.Count)).Where(Safe).ToArray();
+        if (legal.Length == 0) return -1;
         if (match >= 0 && legal.Contains(match))
         {
-            label = T("兼容处理 · 跟随房主", "Compatibility · Follow host");
+            label = M(progress.FollowAfterTimeout ? "vote.timeoutFollow" : "vote.compatFollow");
             return match;
         }
-        if (wait && now < progress.ReadySince + HostGraceMs) return -1;
-        label = T("兼容处理 · 随机选择", "Compatibility · Random choice");
+        if (progress.FollowAfterTimeout)
+        {
+            // A slow host is never a reason to choose randomly. If this seat
+            // has a different page, or the host's choice would kill the bot,
+            // prefer an available exit without a damage warning.
+            label = M("vote.timeoutOther");
+            return legal.OrderBy(i => ev.CurrentOptions[i].WillKillPlayer != null).First();
+        }
+        if (wait && now < progress.ReadySince + HostGraceMs) return null;
+        label = M("vote.compatRandom");
         // Only the host rolls. Peers receive the chosen index through the game's
         // normal messages. Never advance a run, event or map random stream.
         return legal[Random.Shared.Next(legal.Length)];

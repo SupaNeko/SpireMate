@@ -65,34 +65,34 @@ internal sealed partial class Inspector
     {
         if (CombatManager.Instance.IsInProgress && p.PlayerCombatState is { } pcs)
         {
-            Section(T($"第 {pcs.TurnNumber} 回合   ·   能量 {pcs.Energy}   ·   格挡 {p.Creature.Block}",
-                $"Turn {pcs.TurnNumber}   ·   Energy {pcs.Energy}   ·   Block {p.Creature.Block}"));
+            Section(Locale.T("view.combat", pcs.TurnNumber, pcs.Energy, p.Creature.Block,
+                Locale.T("term.energy"), Locale.T("term.block")));
             if (resources.Length != 0) Paragraph(body, resources, Ui.Teal);
-            if (p.Creature.IsDead) Paragraph(body, T("本场战斗已倒下", "Down for this battle"), Ui.Ember);
+            if (p.Creature.IsDead) Paragraph(body, Locale.T("view.down"), Ui.Ember);
             else if (pcs.Hand.Cards.Count > 0)
-                Paragraph(body, T("手牌   ", "Hand   ") + string.Join("  /  ", pcs.Hand.Cards.Select(c => Title(c))), Ui.Muted);
+                Paragraph(body, Locale.T("view.hand") + string.Join("  /  ", pcs.Hand.Cards.Select(c => Title(c))), Ui.Muted);
         }
-        Section(T($"遗物   ·   {p.Relics.Count}", $"Relics   ·   {p.Relics.Count}"));
+        Section(Locale.T("view.relicCount", Locale.T("view.relics"), p.Relics.Count));
         var inventory = Grid();
         foreach (var r in p.Relics) Tile(inventory, Title(r), () => r.Icon, () => r.HoverTip.Description);
-        if (p.Relics.Count == 0) Paragraph(body, T("没有遗物", "No relics"), Ui.Muted);
+        if (p.Relics.Count == 0) Paragraph(body, Locale.T("view.noRelics"), Ui.Muted);
         int count = p.PotionSlots.Count(q => q != null);
-        Section(T($"药水   ·   {count} / {p.PotionSlots.Count}", $"Potions   ·   {count} / {p.PotionSlots.Count}"));
+        Section(Locale.T("view.potions", count, p.PotionSlots.Count));
         if (count > 0)
         {
             var belt = Grid();
             foreach (var q in p.PotionSlots)
                 if (q != null) Tile(belt, Title(q), () => q.Image, () => q.HoverTip.Description);
         }
-        else Paragraph(body, T("暂无药水", "No potions"), Ui.Muted);
+        else Paragraph(body, Locale.T("view.noPotions"), Ui.Muted);
     }
 
     private void Deck(Player p)
     {
         var all = p.Deck.Cards;
         int hits = all.Count(c => c.Type == CardType.Attack), skills = all.Count(c => c.Type == CardType.Skill);
-        Section(T($"永久牌组   ·   攻击 {hits}   技能 {skills}   其他 {all.Count - hits - skills}",
-            $"Deck   ·   {hits} attacks   {skills} skills   {all.Count - hits - skills} other"));
+        Section(Locale.T("view.deckCount", hits, skills, all.Count - hits - skills,
+            Locale.T("term.attack"), Locale.T("term.skill")));
         var cards = Grid();
         foreach (var c in all)
             Tile(cards, Title(c), () => c.Portrait, () => c.GetDescriptionForPile(PileType.Deck),
@@ -105,8 +105,8 @@ internal sealed partial class Inspector
             n.Kind == (combat ? Journal.Battle : Journal.Adventure)).Reverse().ToList();
         if (records.Count == 0)
         {
-            Paragraph(body, combat ? T("首次出牌后，这里会按回合记录战斗操作。", "Battle actions will appear here by turn.")
-                : T("选牌、购物、事件和宝箱分配都会记录在这里。", "Card rewards, shopping, events and chests will appear here."), Ui.Muted);
+            Paragraph(body, combat ? Locale.T("history.emptyBattle")
+                : Locale.T("history.emptyJourney"), Ui.Muted);
             return;
         }
         const int perPage = 30;
@@ -114,24 +114,24 @@ internal sealed partial class Inspector
         if (combat)
         {
             var nav = Ui.Row(body);
-            var label = Ui.Text(nav, playback == null ? T("实时", "Live") : T("回看", "Review"), 17, Ui.Teal, true);
+            var label = Ui.Text(nav, playback == null ? Locale.T("history.live") : Locale.T("history.review"), 17, Ui.Teal, true);
             label.Text += $"  {records.Count - at} / {records.Count}";
-            var back = Ui.Button(T("上一步", "Prev"), () => { playback = records[at + 1].Number; Refresh(); }, 16).Into(nav);
+            var back = Ui.Button(Locale.T("history.prev"), () => { playback = records[at + 1].Number; Refresh(); }, 16).Into(nav);
             back.Name = "EarlierPlay";
             back.Disabled = at + 1 >= records.Count;
-            var next = Ui.Button(T("下一步", "Next"), () => { playback = records[at - 1].Number; Refresh(); }, 16).Into(nav);
+            var next = Ui.Button(Locale.T("history.next"), () => { playback = records[at - 1].Number; Refresh(); }, 16).Into(nav);
             next.Name = "LaterPlay";
             next.Disabled = at <= 0;
-            Ui.Button(T("回到实时", "Live"), () => { playback = null; offset = 0; Refresh(); }, 16).Into(nav).Disabled = playback == null;
+            Ui.Button(Locale.T("history.return"), () => { playback = null; offset = 0; Refresh(); }, 16).Into(nav).Disabled = playback == null;
             var selected = records[at];
             var focus = Ui.Column(Ui.Panel(body, "17383D", "396A68", 14, 10), 5);
-            Ui.Text(focus, T($"第 {selected.Floor} 层    /    回合 {selected.Turn}", $"Floor {selected.Floor}    /    Turn {selected.Turn}"), 16, Ui.Teal);
-            Paragraph(focus, selected.Text, Ui.White, 21);
+            Ui.Text(focus, Locale.T("history.floorTurn", selected.Floor, selected.Turn), 16, Ui.Teal);
+            Paragraph(focus, selected.Display, Ui.White, 21);
         }
         int start = playback != null ? at + 1 : Math.Min(offset, records.Count - 1);
         if (combat && playback == null && start == 0) start++;
         if (playback == null && offset > 0)
-            Ui.Button(T("较新记录", "Newer"), () => { offset = Math.Max(0, offset - perPage); Refresh(); }, 16).Into(body);
+            Ui.Button(Locale.T("history.newer"), () => { offset = Math.Max(0, offset - perPage); Refresh(); }, 16).Into(body);
         int floor = -1, round = -1;
         foreach (var n in records.Skip(start).Take(perPage))
         {
@@ -139,14 +139,14 @@ internal sealed partial class Inspector
             {
                 floor = n.Floor;
                 round = n.Turn;
-                string sub = combat ? T($"   ·   回合 {round}", $"   ·   Turn {round}") : "";
-                Section(T($"第 {floor} 层", $"Floor {floor}") + sub);
+                string sub = combat ? Locale.T("history.turn", round) : "";
+                Section(Locale.T("history.floor", floor) + sub);
             }
             var line = Ui.Row(Ui.Panel(body, "162633", "243B4B", 10, 8), 9);
             Ui.Text(line, $"#{n.Number}", 15, Ui.Muted).CustomMinimumSize = new(51, 0);
-            Paragraph(line, n.Text);
+            Paragraph(line, n.Display);
         }
         if (playback == null && start + perPage < records.Count)
-            Ui.Button(T("更早记录", "Earlier"), () => { offset = start + perPage; Refresh(); }, 16).Into(body);
+            Ui.Button(Locale.T("history.older"), () => { offset = start + perPage; Refresh(); }, 16).Into(body);
     }
 }

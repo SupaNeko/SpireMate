@@ -126,8 +126,21 @@ internal static class JointChecks
         expect(a.Sent.Single() is PlayCardAction, "disabled local controls do not stall joint policy");
         a.Resolve();
         model.Rank = _ => null;
+        model.LastTimedOut = true;
         Team.StepTogether(500, b, a);
         expect(b.Sent.Count == 1 && b.policy!.Calls == 0, "fallback is a legal AI action without loading a specialist");
+        expect(b.TimeoutCount == 1 && a.TimeoutCount == 0, "joint timeout reports only the acting AI");
+
+        a = new Team();
+        a.Give();
+        a.policy!.Choose = _ => -1;
+        a.policy.LastTimedOut = true;
+        a.policy.Busy = true;
+        a.Tick();
+        expect(a.TimeoutCount == 0 && a.Sent.Count == 0, "no alert during a classic retry");
+        a.policy.Busy = false;
+        a.Tick();
+        expect(a.TimeoutCount == 1 && a.Sent.Count == 1, "one classic alert and one action after exhaustion");
 
         a = new Team();
         b = new Team(a);

@@ -32,7 +32,7 @@ internal sealed partial class Team
                     Manager.InputSynchronizer.GetScreenType(p.NetId) != NetScreenType.Map))) return;
         var previous = sync.GetVote(Bot);
         MapVote vote;
-        string label;
+        Phrase label;
         MapPoint? point = null;
         string? reason = null;
         if (routeMode == VoteMode.Independent)
@@ -43,14 +43,14 @@ internal sealed partial class Team
                 routeReadySince = now;
                 routeGeneration = generation;
             }
-            try { point = DecideRoute(now >= routeReadySince + DecisionTimeoutMs, out reason); }
+            try { point = DecideRoute(now >= routeReadySince + DecisionTimeoutMs && !InferencePending(DecisionKind.Map), out reason); }
             catch (System.Exception ex) { reason = "map-error-" + ex.GetType().Name; }
             if (point == null && reason == null) return;
         }
         if (point != null)
         {
             vote = new MapVote { coord = point.coord, mapGenerationCount = generation };
-            label = T("自主投票", "Independent vote");
+            label = M("vote.solo");
         }
         else
         {
@@ -59,8 +59,8 @@ internal sealed partial class Team
             if (sync.GetVote(Human) is not { } hostVote || hostVote.mapGenerationCount != generation ||
                 hostVote.Equals(previous)) return;
             vote = hostVote;
-            label = reason == null ? T("跟随房主", "Follow host") :
-                T("地图兼容 · 跟随房主", "Map compatibility · Follow host");
+            label = reason == null ? M("vote.follow") :
+                M("vote.mapFollow");
         }
         if ((uint)vote.coord.row > byte.MaxValue || (uint)vote.coord.col > byte.MaxValue ||
             Run.CurrentMapCoord == vote.coord ||
@@ -75,9 +75,7 @@ internal sealed partial class Team
         Submit(action);
         pendingRouteVote = action.CompletionTask;
         routeReadySince = null;
-        string name = RouteName(destination.PointType) + "  ";
-        Note(label + "  ·  " + name + T($"第 {vote.coord.row + 1} 行 · 第 {vote.coord.col + 1} 列",
-            $"Row {vote.coord.row + 1}, column {vote.coord.col + 1}"));
+        Note(M("map.vote", label, RouteName(destination.PointType), vote.coord.row + 1, vote.coord.col + 1));
         Entry.Info($"Map vote player={Bot.NetId} mode={routeMode} from={source} to={vote.coord} generation={generation}" +
             (reason == null ? "" : $" compatibility={reason}"));
     }
@@ -164,15 +162,15 @@ internal sealed partial class Team
         };
     }
 
-    private static string RouteName(MapPointType type) => type switch
+    private static Phrase RouteName(MapPointType type) => type switch
     {
-        MapPointType.Shop => T("商店", "Shop"),
-        MapPointType.Treasure => T("宝箱", "Treasure"),
-        MapPointType.RestSite => T("营火", "Rest site"),
-        MapPointType.Monster => T("战斗", "Combat"),
-        MapPointType.Elite => T("精英", "Elite"),
-        MapPointType.Boss => T("首领", "Boss"),
-        MapPointType.Ancient => T("远古之民", "Ancient"),
-        _ => T("未知", "Unknown")
+        MapPointType.Shop => M("map.shop"),
+        MapPointType.Treasure => M("map.treasure"),
+        MapPointType.RestSite => M("map.rest"),
+        MapPointType.Monster => M("map.combat"),
+        MapPointType.Elite => M("map.elite"),
+        MapPointType.Boss => M("map.boss"),
+        MapPointType.Ancient => M("map.ancient"),
+        _ => M("map.unknown")
     };
 }

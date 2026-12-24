@@ -47,7 +47,7 @@ public struct SpireMateNotice : INetMessage
         writer.WriteInt(Floor);
         writer.WriteInt(Turn);
         var payload = Encoding.UTF8.GetBytes(Text);
-        if (payload.Length > 1023) throw new InvalidDataException("Oversize SpireMate notice");
+        if (payload.Length > Phrase.MaxBytes) throw new InvalidDataException("Oversize SpireMate notice");
         writer.WriteUInt((uint)payload.Length, 10);
         writer.WriteBytes(payload, payload.Length);
     }
@@ -67,10 +67,8 @@ public struct SpireMateNotice : INetMessage
 // One host setting per lobby/run. Numeric order matches the lobby selector.
 internal enum RunModel { Classic, Universal }
 
-internal static class Journal
+internal static partial class Journal
 {
-    internal const byte Nick = 1, Adventure = 2, Battle = 3, Mode = 4, Timing = 5, Waiting = 6, ModelChoice = 7;
-    internal record Note(uint Number, ulong Id, byte Kind, int Floor, int Turn, string Text);
     private sealed record Snapshot(Dictionary<ulong, string> Names, List<Note> Records,
         ulong[]? AfterHumans = null, ulong[]? Smart = null, string? Model = null);
     private static readonly Dictionary<ulong, string> names = new();
@@ -81,6 +79,8 @@ internal static class Journal
     private static readonly Dictionary<ulong, string> engines = new();
     private static readonly SortedDictionary<uint, Note> history = new();
     private static readonly Queue<(ulong peer, SpireMateNotice notice)> backlog = new();
+    private static readonly Queue<Note> alerts = new();
+    internal static Note? NextAlert() => alerts.TryDequeue(out var alert) ? alert : null;
     private static readonly List<WeakReference<NRemoteLobbyPlayer>> plates = new();
     private static INetGameService? service;
     private static string? file;
@@ -88,6 +88,7 @@ internal static class Journal
     private static uint? savedSequence;
     internal static int Revision { get; private set; }
     internal static RunModel Model { get; private set; }
+    internal static bool PlayPaused { get; private set; }
     internal static IEnumerable<Note> Lines => history.Values;
     internal static string Name(ulong id) => names.GetValueOrDefault(id, "SpireMate " + (id - Lobby.BotId + 1));
     internal static string Engine(ulong id) => engines.GetValueOrDefault(id, "Loading");
@@ -112,12 +113,14 @@ internal static class Journal
         if (ReferenceEquals(net, service)) return;
         service = net;
         Model = RunModel.Classic;
+        PlayPaused = false;
         history.Clear();
         names.Clear();
         timings.Clear();
         waits.Clear();
         engines.Clear();
         backlog.Clear();
+        alerts.Clear();
         sequence = 0;
         savedSequence = null;
         file = null;
@@ -127,7 +130,7 @@ internal static class Journal
     private static SpireMateNotice Wire(Note n) => new()
     {
         Kind = n.Kind, Slot = (byte)(n.Id - Lobby.BotId), Floor = n.Floor, Turn = n.Turn,
-        Text = n.Text, Sequence = n.Number
+        Text = n.WireText, Sequence = n.Number
     };
 
     private static void Accept(Note n)
@@ -158,6 +161,18 @@ internal static class Journal
             if (n.Text == "clear") waits.Remove(n.Id);
             else waits[n.Id] = n.Text == "human" ? SmartWait.Human : SmartWait.Ally;
             return; // Transient F8 status, never part of the log or save.
+        }
+        else if (n.Kind == CombatHold && n.Number == 0 && n.Id == Lobby.BotId && n.Text is "hold" or "play")
+        {
+            PlayPaused = n.Text == "hold";
+            return; // Display only. Never save or replay a past pause.
+        }
+        else if (n.Kind == TimeoutPopup && n.Number == 0)
+        {
+            // Transient only. Save/reconnect replays history, never popups.
+            if (alerts.Count >= 12) alerts.Dequeue();
+            alerts.Enqueue(n);
+            return;
         }
         else if (n.Kind is Adventure or Battle && n.Number > 0)
         {
@@ -221,6 +236,13 @@ internal static class Journal
             Publish(t.Host, WaitNote(t.Bot.NetId, reason));
     }
 
+    private static Note HoldNote(bool pause) => new(0, Lobby.BotId, CombatHold, 0, 0, pause ? "hold" : "play");
+
+    internal static void ReportHold(NetHostGameService host, bool pause)
+    {
+        if (service == host) Publish(host, HoldNote(pause));
+    }
+
     internal static void Rename(StartRunLobby lobby, ulong id, string value)
     {
         if (!Lobby.CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
@@ -236,12 +258,21 @@ internal static class Journal
         if (Engine(t.Bot.NetId) != mode) Publish(t.Host, new Note(0, t.Bot.NetId, Mode, 0, 0, mode));
     }
 
-    internal static void Add(Team team, bool combat, string message, int turn = 0)
+    internal static void Add(Team team, bool combat, Phrase message, int turn = 0)
     {
-        if (service != team.Host || message.Length == 0) return;
-        if (message.Length > 200) message = message[..199] + "…";
+        if (service != team.Host) return;
+        string text = Phrase.Clip(message.ToString());
+        if (text.Length == 0) return;
         Publish(team.Host, new Note(++sequence, team.Bot.NetId, combat ? Battle : Adventure,
-            team.Run.TotalFloor, turn, message));
+            team.Run.TotalFloor, turn, text, message.Pack()));
+    }
+
+    internal static void Timeout(Team team, bool combat, Phrase message, int turn)
+    {
+        if (service != team.Host) return;
+        Add(team, combat, message, turn);
+        Publish(team.Host, new Note(0, team.Bot.NetId, TimeoutPopup, team.Run.TotalFloor, turn,
+            Phrase.Clip(message.ToString()), message.Pack()));
     }
 
     [HarmonyPatch(typeof(NetClientGameService), MethodType.Constructor, new[] { typeof(PeerVersionInfo) })]
@@ -254,7 +285,7 @@ internal static class Journal
             {
                 if (__instance != service || !__instance.IsConnected || sender != __instance.HostNetId ||
                     message.Slot >= Lobby.Capacity) return;
-                Accept(new Note(message.Sequence, Lobby.BotId + message.Slot, message.Kind,
+                Accept(Note.Receive(message.Sequence, Lobby.BotId + message.Slot, message.Kind,
                     message.Floor, message.Turn, message.Text));
             });
         }
@@ -267,6 +298,7 @@ internal static class Journal
         {
             if (__instance != service || Lobby.IsBot(peerId)) return;
             __instance.SendMessage(Wire(ModelNote(Model)), peerId);
+            if (PlayPaused) __instance.SendMessage(Wire(HoldNote(true)), peerId);
             foreach (var (id, name) in names) __instance.SendMessage(Wire(new Note(0, id, Nick, 0, 0, name)), peerId);
             foreach (var (id, timing) in timings) __instance.SendMessage(Wire(TimingNote(id, timing)), peerId);
             foreach (var (id, wait) in waits) __instance.SendMessage(Wire(WaitNote(id, wait)), peerId);
@@ -338,7 +370,8 @@ internal static class Journal
                     else if (save.Smart?.Contains(id) == true) Accept(TimingNote(id, CombatTiming.Smart));
                 }
                 foreach (var record in save.Records)
-                    if (record.Kind is Battle or Adventure && record.Text?.Length <= 200) Accept(record);
+                    if (record.Kind is Battle or Adventure && record.Text?.Length <= 200)
+                        Accept(record.Restore());
             }
         }
         catch (Exception e) { Entry.Error(e); }

@@ -21,9 +21,22 @@ internal sealed partial class Team
     private int plays;
     private CombatState? combat;
     private SmartClock smartClock = new();
+    private static HostTurn? heldTurn;
+
+    private static void ApplyHold(Team[] teams, HostTurn? hold)
+    {
+        heldTurn = hold;
+        // A card played during the pause can change targets, costs, block,
+        // powers and the best actor even when the hand looks identical.
+        teams[0].joint?.ClearOffer();
+        foreach (var seat in teams)
+            seat.policy?.InvalidateCombatDecision();
+    }
 
     private void Combat(ulong now)
     {
+        // Team.Step still drains mandatory choices from effects in flight.
+        if (heldTurn != null) return;
         if (Bot.PlayerCombatState is not { } pcs || !Bot.Creature.IsAlive)
         {
             endedTurn = null;
@@ -79,6 +92,7 @@ internal sealed partial class Team
             nextThink = now + 70;
             return;
         }
+        if (plays < PlayLimit && policy?.LastTimedOut == true) ReportTimeout(DecisionKind.Combat);
         ExecuteSeat(pcs, row, now);
     }
 
@@ -101,6 +115,7 @@ internal sealed partial class Team
     // particular the undo baseline must never include cards of other seats.
     private void ExecuteSeat(PlayerCombatState pcs, int row, ulong now)
     {
+        if (heldTurn != null) return;
         LegalAction action;
         if (plays >= PlayLimit) action = decision.Actions.First(a => a.Verb == Verb.EndTurn);
         else if (row >= 0)
@@ -123,7 +138,7 @@ internal sealed partial class Team
                 var card = action.Source.Card;
                 if (card.Owner != Bot || !pcs.Hand.Cards.Contains(card) || !card.CanPlay() || !card.IsValidTarget(target)) return;
                 Entry.Info($"Turn {turn} play {card.Id.Entry} -> {target?.CombatId}");
-                BattleNote(T("打出  ", "Play  ") + Title(card) + Caption.Target(target));
+                BattleNote(M("log.play", Title(card), Caption.Target(target)));
                 Submit(new PlayCardAction(card, target));
                 plays++;
                 break;
@@ -131,13 +146,13 @@ internal sealed partial class Team
                 var potion = Bot.PotionSlots[action.Source.Index];
                 if (potion == null || potion.Owner != Bot) return;
                 Entry.Info($"Turn {turn} potion {potion.Id.Entry}");
-                BattleNote(T("使用  ", "Use  ") + Title(potion) + Caption.Target(target));
+                BattleNote(M("log.use", Title(potion), Caption.Target(target)));
                 Submit(new UsePotionAction(potion, target ?? (potion.IsValidTarget(Bot.Creature) ? Bot.Creature : null), true));
                 plays++;
                 break;
             case Verb.DiscardPotion:
                 if (Bot.PotionSlots[action.Source.Index] is not { } bottle || bottle.Owner != Bot || bottle.IsQueued) return;
-                BattleNote(T("丢弃药水  ", "Discard  ") + Title(bottle));
+                BattleNote(M("log.discardPotion", Title(bottle)));
                 Submit(new DiscardPotionGameAction(Bot, (uint)action.Source.Index, true));
                 plays++;
                 break;

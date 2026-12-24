@@ -41,24 +41,38 @@ internal static class Lab
         static void Postfix(RunManager __instance, ref RoomType __result)
         {
             var scenario = CommandLineHelper.GetValue("scenario");
-            if (EventProbe.Enabled && __instance.DebugOnlyGetState()!.ActFloor is >= 1 and <= 4)
+            if (UnknownProbe.Shop && __instance.DebugOnlyGetState()!.ActFloor == 1)
+            {
+                __result = RoomType.Shop;
+                return;
+            }
+            if ((ChoiceProbe.Brain || UnknownProbe.Chain) && __instance.DebugOnlyGetState()!.ActFloor is 1 or 2)
             {
                 __result = RoomType.Event;
                 return;
             }
-            if (SmartProbe.Enabled || scenario is "delayed" or "timing" or "gift" or "energy" or "closing" or "relay" or "tutor")
+            if ((EventProbe.Enabled || TimeoutProbe.Enabled) && __instance.DebugOnlyGetState()!.ActFloor is >= 1 and <= 4)
+            {
+                __result = RoomType.Event;
+                return;
+            }
+            if (ChoiceProbe.Combat || UnknownProbe.Battle || PauseProbe.Enabled || SmartProbe.Enabled || scenario is "weights" or "delayed" or "timing" or "gift" or "energy" or "closing" or "relay" or "tutor")
             {
                 __result = RoomType.Monster;
                 return;
             }
-            if (scenario is "rolls" or "empty" or "shortage" or "early") { __result = RoomType.Treasure; return; }
+            if (scenario is "rolls" or "empty" or "shortage" or "early" or "courtesy" or "yield" or "settings" or "remember" or "reopen")
+            {
+                __result = RoomType.Treasure;
+                return;
+            }
             if (scenario == "removal" && __instance.DebugOnlyGetState()!.ActFloor == 1) { __result = RoomType.Shop; return; }
             if (scenario == "special" && __instance.DebugOnlyGetState()!.ActFloor <= 2)
             {
                 __result = RoomType.Event;
                 return;
             }
-            if (scenario != "rooms") return;
+            if (scenario != "rooms" && !TimeoutProbe.Rooms) return;
             __result = __instance.DebugOnlyGetState()!.ActFloor switch
             {
                 1 => RoomType.Shop, 2 => RoomType.RestSite, 3 => RoomType.Treasure,
@@ -76,7 +90,7 @@ internal static class Lab
             switch (CommandLineHelper.GetValue("scenario"))
             {
                 case "empty": __result = false; break;
-                case "shortage": __result = player.NetId == 1; break;
+                case "shortage": case "yield": __result = player.NetId == 1; break;
             }
         }
     }
@@ -100,6 +114,31 @@ internal static class Lab
     {
         static void Prefix(RunManager __instance, RoomType roomType, ref AbstractModel? model)
         {
+            if (UnknownProbe.Chain && roomType == RoomType.Event)
+            {
+                model = ModelDb.Event<TabletOfTruth>();
+                return;
+            }
+            if (ChoiceProbe.Brain && roomType == RoomType.Event)
+            {
+                model = ModelDb.Event<BrainLeech>();
+                return;
+            }
+            if (TimeoutProbe.Rooms && roomType == RoomType.Event)
+            {
+                model = ModelDb.Event<ColossalFlower>();
+                return;
+            }
+            if (TimeoutProbe.Enabled && roomType == RoomType.Event)
+            {
+                model = __instance.DebugOnlyGetState()!.ActFloor switch
+                {
+                    1 => ModelDb.Event<ColossalFlower>(),
+                    2 => ModelDb.Event<TabletOfTruth>(),
+                    _ => ModelDb.Event<JungleMazeAdventure>()
+                };
+                return;
+            }
             if (EventProbe.Enabled && roomType == RoomType.Event)
             {
                 model = __instance.DebugOnlyGetState()!.ActFloor switch
@@ -192,7 +231,7 @@ internal static class Lab
     static string TestName(int slot) => ViewerProbe.Recording ? (slot switch { 0 => "星火", 1 => "阿栗", _ => "初雪" }) : "星火" + (slot + 1);
     static string LogDigest()
     {
-        string records = string.Join("|", Journal.Lines.Select(n => $"{n.Number}:{n.Id}:{n.Floor}:{n.Turn}:{n.Text}"));
+        string records = string.Join("|", Journal.Lines.Select(n => $"{n.Number}:{n.Id}:{n.Floor}:{n.Turn}:{n.WireText}"));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(records)))[..12];
     }
     static AbstractRoom? fighting;
@@ -241,7 +280,11 @@ internal static class Lab
             SaveManager.Instance.SetFtuesEnabled(false);
             Entry.Info($"LAB {role} active, goal {limit}");
         }
-        ViewerProbe.Check(now);
+        if (PauseProbe.Enabled) PauseProbe.Watch();
+        else if (UnknownProbe.Enabled) UnknownProbe.Check(now);
+        else if (ChoiceProbe.Assist) ChoiceProbe.Check();
+        else if (TimeoutProbe.Enabled || TimeoutProbe.Rooms) TimeoutProbe.CheckBubble();
+        else ViewerProbe.Check(now);
         var game = NGame.Instance!;
         var menu = game.MainMenu;
         var popups = MegaCrit.Sts2.Core.Nodes.CommonUi.NModalContainer.Instance;
@@ -264,6 +307,7 @@ internal static class Lab
             if (started) return;
             if (role == "local" && top == null && menu != null)
             {
+                if (SettingsProbe.Main(menu)) return;
                 _ = menu.OpenMultiplayerSubmenu();
                 next = now + (ViewerProbe.Recording ? 3400UL : 1750UL);
                 return;
@@ -272,6 +316,9 @@ internal static class Lab
             {
                 var button = sub.GetNode<Button>("SpireMateBar/LocalCoop");
                 if (!button.IsVisibleInTree() || button.Disabled) throw new Exception("LAB button unavailable");
+                if (LanguageProbe.Enabled && SettingsProbe.Reveal(sub)) return;
+                LanguageProbe.Menu(sub, button);
+                if (LanguageProbe.Enabled) SettingsProbe.Click(sub, "MateSettingsClose");
                 Entry.Info($"LAB clicking {button.Text} {button.GetGlobalRect()}");
                 ViewerProbe.Snap("menu");
                 button.EmitSignal(BaseButton.SignalName.Pressed);
@@ -282,9 +329,15 @@ internal static class Lab
             {
                 if (load._runLobby == null || load._runLobby.Players.Count < load._runLobby.Run.Players.Count) return;
                 if (load.FindChild("MateModel", true, false) != null) throw new Exception("Editable model on resume");
-                if (role == "load" && (load.FindChild("MateLockedModel", true, false) is not Label label ||
-                    !label.IsVisibleInTree() || !label.Text.Contains(TimingProbe.ModelName)))
-                    throw new Exception("Incorrect locked model on resume");
+                if (role == "load")
+                {
+                    var label = load.FindChild("MateLockedModel", true, false) as Label;
+                    string expected = Locale.T("model.resume") +
+                        Locale.T(TimingProbe.Model == RunModel.Universal ? "model.universal" : "model.classic");
+                    if (Journal.Model != TimingProbe.Model || label?.IsVisibleInTree() != true || label.Text != expected)
+                        throw new Exception($"Incorrect locked model on resume: saved={Journal.Model} " +
+                            $"shown={label?.Text} expected={expected}");
+                }
                 Entry.Info($"LAB ready to load {load._runLobby.Players.Count} history={Journal.Lines.Count()} digest={LogDigest()}");
                 load._runLobby.SetReady(true);
                 started = true;
@@ -296,7 +349,8 @@ internal static class Lab
             int target = int.Parse(CommandLineHelper.GetValue("mates") ?? "1");
             int humans = int.Parse(CommandLineHelper.GetValue("humans") ?? (role == "local" ? "1" : "2"));
             bool guest = role.StartsWith("client", StringComparison.Ordinal);
-            if (guest && (select.FindChild("ToggleAI", true, false) != null || select.FindChild("MateModel", true, false) != null))
+            if (guest && (select.FindChild("ToggleAI", true, false) != null || select.FindChild("MateModel", true, false) != null ||
+                select.FindChild("MateSettings", true, false) != null))
                 throw new Exception("LAB guest can see AI management");
             NCharacterSelectButton Avatar(string id)
             {
@@ -346,6 +400,7 @@ internal static class Lab
                     }
                     return;
                 }
+                if (!SettingsProbe.LobbyReady(select)) return;
                 var modelPicker = Find<OptionButton>("MateModel");
                 if (modelPicker.Disabled || modelPicker.ItemCount != 2 || modelPicker.Selected != 0 || Journal.Model != RunModel.Classic)
                     throw new Exception("Expected editable default run model");
@@ -374,18 +429,6 @@ internal static class Lab
                     chooser.Select(idx);
                     chooser.EmitSignal(OptionButton.SignalName.ItemSelected, idx);
                     Entry.Info($"LAB seat {id} name={Journal.Name(id)} role={model.Id.Entry} choices={chooser.ItemCount} rect={name.GetGlobalRect()}");
-                }
-                if (EventProbe.Enabled)
-                {
-                    var routes = Find<OptionButton>("MateRouteMode");
-                    routes.Select(1);
-                    routes.EmitSignal(OptionButton.SignalName.ItemSelected, 1);
-                }
-                if (ViewerProbe.Recording)
-                {
-                    var shared = Find<OptionButton>("MateSharedEventMode");
-                    shared.Select(2);
-                    shared.EmitSignal(OptionButton.SignalName.ItemSelected, 2);
                 }
                 configured = true;
                 next = now + (ViewerProbe.Recording ? 4100UL : 500UL);
@@ -440,6 +483,8 @@ internal static class Lab
         if (run.TotalFloor >= limit || (Journey.Enabled && run.CurrentRoom.IsVictoryRoom))
         {
             TimingProbe.Snapshot(run);
+            if (CommandLineHelper.GetValue("scenario") == "resumeAlerts")
+                TimeoutProbe.CheckRestoredHistory();
             if (Journey.Enabled)
             {
                 Entry.Info($"LAB VICTORY reached final room after {run.TotalFloor} floors, act={run.CurrentActIndex}");
@@ -476,6 +521,8 @@ internal static class Lab
             if (CombatReadiness.Engine(cm, rm, out var state) != NotReady.Ready || state == null) return;
             if (TimingProbe.HoldOrUndo(me, cm, rm, now)) return;
             if (CombatReadiness.Seat(cm, rm, me, true) != NotReady.Ready) return;
+            if (PauseProbe.Enabled && PauseProbe.Act(me, rm, state, now)) return;
+            if (ChoiceProbe.Give(me, rm, state)) return;
             if (TimingProbe.Give(me, cm, rm, state, now)) return;
             if (SmartProbe.Act(me, rm, state, now)) return;
             var enemy = state.Enemies.FirstOrDefault(e => e.IsHittable);
@@ -515,6 +562,7 @@ internal static class Lab
         {
             var sync = rm.EventSynchronizer;
             var ev = sync.GetEventForPlayer(me);
+            if (TimeoutProbe.Enabled && TimeoutProbe.HoldHost(run.ActFloor, me.NetId, now)) return;
             if (EventProbe.Enabled && run.ActFloor == 3 &&
                 sync.Events.Any(e => Lobby.IsBot(e.Owner!.NetId) && !e.IsFinished)) return;
             if (!ev.IsFinished && (ev.CurrentOptions.Count == 0 || sync._pendingOptionTasks.Any(t => !t.IsCompleted))) return;
@@ -523,6 +571,10 @@ internal static class Lab
                 if (sync.GetPlayerVote(me) == null)
                 {
                     var idx = Enumerable.Range(0, ev.CurrentOptions.Count).FirstOrDefault(i => !ev.CurrentOptions[i].IsLocked && !ev.CurrentOptions[i].WasChosen, -1);
+                    if (TimeoutProbe.Enabled) idx = TimeoutProbe.HumanChoice(run.ActFloor, ev, idx);
+                    // Keep the simulated human out of the stable headless grid.
+                    // The AI still exercises the real mandatory grid on floor one.
+                    if (ChoiceProbe.Brain && ev is BrainLeech) idx = 1;
                     // Don't reduce both test humans to one maximum HP in the late-act fixture.
                     if (Journey.Enabled && ev is TabletOfTruth && ev.CurrentOptions.Count > 1) idx = 1;
                     // Retain manual control of the boosted human test deck on turn one.
@@ -570,6 +622,17 @@ internal static class Lab
                 if (!sync.GetPlayerVote(me).voteReceived)
                 {
                     int index = run.GetPlayerSlotIndex(me) % loot.Count;
+                    if (CommandLineHelper.GetValue("scenario") is "courtesy" or "yield" or "remember" or "reopen")
+                    {
+                        if (run.Players.Any(p => Lobby.IsBot(p.NetId) && sync.GetPlayerVote(p).voteReceived))
+                            throw new Exception("AI voted before all real players");
+                        if (me.NetId != 1 && !sync.GetPlayerVote(run.Players.First(p => p.NetId == 1)).voteReceived)
+                            return;
+                        int? selected = run.TotalFloor == 2 && me.NetId == 1 ? null : index;
+                        Entry.Info($"LAB reserved floor={run.TotalFloor} player={me.NetId} index={selected?.ToString() ?? "skip"}");
+                        sync.PickRelicLocally(selected);
+                        return;
+                    }
                     if (CommandLineHelper.GetValue("scenario") == "rolls")
                     {
                         if (sync.GetPlayerVote(run.Players.Single(p => p.NetId == Lobby.BotId)).index is not { } aiVote) return;

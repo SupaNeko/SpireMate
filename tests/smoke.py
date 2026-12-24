@@ -16,7 +16,7 @@ from Package import notice
 def check(dist: Path):
     manifest = ROOT / "SpireMate.json"
     version = json.loads(manifest.read_text("utf-8"))["version"]
-    filename = f"SpireMate-{version}-win64.zip"
+    filename = f"SpireMate-{version}.zip"
     content = dist / f"Steam-{version}/content"
     expected = {f"models/{r}.safetensors" for r in ROLES} | {"SpireMate.dll", "SpireMateBeta.dll", "SpireMate.json", "NOTICE.txt"}
     hashes = {"models/" + path.name: sha for path, sha in checked_models()}

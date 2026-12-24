@@ -17,7 +17,7 @@ internal sealed partial class Team
         bool shared = sync.IsShared;
         uint page = sync._pageIndex;
         if (eventProgress == null || eventProgress.Model != ev || eventProgress.Page != page)
-            eventProgress = new(ev, page);
+            eventProgress = new(ev, page) { FollowAfterTimeout = eventProgress?.Model == ev && eventProgress.FollowAfterTimeout };
         var progress = eventProgress;
 
         // Shared resolution advances the ballot before replacing the buttons.
@@ -36,45 +36,49 @@ internal sealed partial class Team
         if (ev.CurrentOptions.All(o => o.IsProceed)) return false;
 
         uint? mine = null, host = null;
-        bool follow = shared && sharedEventMode == VoteMode.FollowHost;
+        bool follow = shared && (sharedEventMode == VoteMode.FollowHost || progress.FollowAfterTimeout);
         if (shared)
         {
             mine = sync.GetPlayerVote(Bot);
-            if (!follow && mine.HasValue) return true;
+            if ((!follow || progress.HostVote) && mine.HasValue) return true;
             if (page >= EventIndexLimit || sync.Events.Any(e => e.IsFinished || e.CurrentOptions.Count == 0))
                 return EventBlocked(progress, now, "incomplete-shared-page");
-            if (follow)
-            {
-                host = sync.GetPlayerVote(Human);
-                if (!host.HasValue || host == mine) return true;
-            }
+            if (follow) host = sync.GetPlayerVote(Human);
             if (sync.Events.Any(e => e.CurrentOptions.Count != ev.CurrentOptions.Count)) progress.Reason = "unequal-buttons";
         }
         var options = ev.CurrentOptions.ToArray();
+        if (!PrepareEventGains(progress, options, out var manual)) return true;
+        if (!manual.HasValue && follow && (!host.HasValue || host == mine)) return true;
         progress.ReadySince ??= now;
         if (options.Length > EventIndexLimit) progress.Reason = "large-page";
         if (progress.Reason == null && (shared ? sync.Events.Any(IsModdedEvent) : IsModdedEvent(ev)))
             progress.Reason = "modded";
-        if (progress.Reason == null && now >= progress.ReadySince + DecisionTimeoutMs)
+        if (progress.FollowAfterTimeout) progress.Reason = "inference-timeout";
+        if (progress.Reason == null && now >= progress.ReadySince + DecisionTimeoutMs && !InferencePending(DecisionKind.Event))
             progress.Reason = "timeout";
 
         int index = -1;
-        string label = "";
-        if (progress.Reason == null)
+        Phrase? label = null;
+        if (manual is { } assisted)
+        {
+            index = assisted;
+            label = M("assist.host");
+        }
+        else if (progress.Reason == null)
         {
             try
             {
-                if (host is { } voted && voted < options.Length && Clickable(options[voted]) &&
+                if (host is { } voted && voted < options.Length && progress.Allows((int)voted) && Clickable(options[voted]) &&
                     options[voted].WillKillPlayer?.Invoke(Bot) != true)
                 {
                     index = (int)voted;
-                    label = T("跟随房主", "Follow host");
+                    label = M("vote.follow");
                 }
                 else
                 {
-                    if (mine.HasValue || !ChooseEventOption(ev, out index)) return true;
-                    if (shared) label = follow ? T("房主选项不可用，改投", "Host choice unavailable, voted")
-                        : T("自主投票", "Independent vote");
+                    if (mine.HasValue || !ChooseEventOption(ev, progress, out index)) return true;
+                    if (shared) label = follow ? M("vote.alternative")
+                        : M("vote.solo");
                 }
             }
             catch (System.Exception ex)
@@ -84,7 +88,7 @@ internal sealed partial class Team
                 progress.Reason = "option-error-" + ex.GetType().Name;
             }
         }
-        if (progress.Reason != null)
+        if (progress.Reason != null && !manual.HasValue)
         {
             if (shared)
             {
@@ -94,12 +98,14 @@ internal sealed partial class Team
                 int limit = System.Math.Min(EventIndexLimit, sync.Events.Min(e => e.CurrentOptions.Count));
                 if (Run.Players.Any(p => sync.GetPlayerVote(p) is { } v && v >= limit))
                     return EventBlocked(progress, now, "unsafe-shared-ballot");
-                if (mine.HasValue && (host == null || !sync.Events.All(e => CanUseFallback(e, (int)host))))
+                if (mine.HasValue && (host == null ||
+                    !sync.Events.All(e => CanUseFallback(e, (int)host, progress.FollowAfterTimeout))))
                     return true;
             }
-            index = CompatibleOption(progress, now, host, out label);
+            if (CompatibleOption(progress, now, host, out label) is not { } compatible) return true;
+            index = compatible;
         }
-        if ((uint)index >= options.Length || index >= EventIndexLimit)
+        if ((uint)index >= options.Length || index >= EventIndexLimit || !progress.Allows(index))
             return EventBlocked(progress, now, "no-safe-choice");
         var option = options[index];
         if (page != sync._pageIndex || shared != sync.IsShared || Run.CurrentRoom != room || ev.IsFinished ||
@@ -107,11 +113,12 @@ internal sealed partial class Team
             shared && (sync.GetPlayerVote(Bot) != mine || mine == index ||
                 host.HasValue && sync.GetPlayerVote(Human) != host)) return true;
 
+        progress.HostVote = shared && manual.HasValue;
         SubmitEventOption(now, progress, option, index, label);
         return true;
     }
 
-    private void SubmitEventOption(ulong now, EventProgress progress, EventOption option, int index, string label)
+    private void SubmitEventOption(ulong now, EventProgress progress, EventOption option, int index, Phrase? label)
     {
         var ev = progress.Model;
         var page = progress.Page;
@@ -122,14 +129,13 @@ internal sealed partial class Team
         var choice = OptionTitle(option);
         if (shared)
         {
-            Note(T($"公共事件 · 第 {page + 1} 页 · {label}", $"Shared event · Page {page + 1} · {label}") +
-                $"  ·  {Title(ev)}  ·  {choice}");
+            Note(M("event.vote", page + 1, label ?? M("vote.solo"), Title(ev), choice));
             progress.SentVote = (uint)index;
             Send(new VotedForSharedEventOptionMessage { pageIndex = page, optionIndex = (uint)index, location = Location });
         }
         else
         {
-            Note((label.Length == 0 ? "" : label + "  ·  ") + Title(ev) + "   ·   " + choice);
+            Note(label == null ? M("event.personal", Title(ev), choice) : M("event.compat", label, Title(ev), choice));
             var sync = Manager.EventSynchronizer;
             int before = sync._pendingOptionTasks.Count;
             progress.Sent = option;
@@ -145,7 +151,7 @@ internal sealed partial class Team
     private static bool Clickable(EventOption option) =>
         !option.IsLocked && !option.IsProceed && !(option.WasChosen && option.DisableOnChosen);
 
-    private bool ChooseEventOption(EventModel ev, out int index)
+    private bool ChooseEventOption(EventModel ev, EventProgress progress, out int index)
     {
         index = -1;
         var options = ev.CurrentOptions;
@@ -159,7 +165,7 @@ internal sealed partial class Team
             var option = options[i];
             bool lethal = !option.IsLocked && option.WillKillPlayer?.Invoke(Bot) == true;
             var view = ctx.AddOption(option, i, lethal);
-            if (i >= EventIndexLimit || !Clickable(option) || lethal) continue;
+            if (i >= EventIndexLimit || !Clickable(option) || lethal || !progress.Allows(i)) continue;
             view.Legal = true;
             d.Add(Verb.ChooseOption, Seat, GameRef.OfEventOption(option, i));
         }
@@ -170,17 +176,24 @@ internal sealed partial class Team
             return true;
         }
         if (!Query(d, out var pick)) return false;
+        if (InferenceTimedOut)
+        {
+            progress.FollowAfterTimeout = true;
+            progress.Reason = "inference-timeout";
+            return true;
+        }
         if (pick is { Verb: Verb.ChooseOption } && d.Actions.Any(a => a.Source.Index == pick.Value.Source.Index &&
                 a.Source.Object == pick.Value.Source.Object))
             index = pick.Value.Source.Index;
         else
-            index = d.Actions.Select(a => a.Source.Index).OrderByDescending(i => options[i].Relic != null).First();
+            index = d.Actions.Select(a => a.Source.Index).OrderBy(i => options[i].WillKillPlayer != null)
+                .ThenByDescending(i => options[i].Relic != null).First();
         return true;
     }
 
-    private static string OptionTitle(EventOption option)
+    private static Phrase OptionTitle(EventOption option)
     {
-        try { return Caption.Plain(option.Title.GetFormattedText()); }
+        try { return Caption.Reference(option.Title); }
         catch { return option.TextKey?.Split('.').Last() ?? "—"; }
     }
 
@@ -193,9 +206,8 @@ internal sealed partial class Team
         var ev = sync.GetEventForPlayer(Bot);
         if (index >= ev.CurrentOptions.Count) return;
         var result = OptionTitle(ev.CurrentOptions[(int)index]);
-        string label = mine == index ? T("投票被采纳", "Vote selected") : T("投票未被采纳", "Vote not selected");
-        var text = T($"公共事件 · 第 {sync._pageIndex + 1} 页 · 全队结果", $"Shared event · Page {sync._pageIndex + 1} · Outcome") +
-            $"  ·  {result}  ·  {label}";
+        var label = mine == index ? M("event.selected") : M("event.notSelected");
+        var text = M("event.result", sync._pageIndex + 1, result, label);
         deferred.Enqueue(() => Note(text));
     }
 }

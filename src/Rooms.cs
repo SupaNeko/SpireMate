@@ -84,7 +84,7 @@ internal sealed partial class Team
         if (acts._readyPlayers.Count == Run.Players.Count &&
             acts._readyPlayers[Run.GetPlayerSlotIndex(Human)] && !acts._readyPlayers[Run.GetPlayerSlotIndex(Bot)])
         {
-            Note(T("已准备进入下一幕", "Ready for next act"));
+            Note(M("log.nextAct"));
             Submit(new VoteToMoveToNextActAction(Bot, Run.CurrentActIndex));
             return;
         }
@@ -143,13 +143,54 @@ internal sealed partial class Team
             return true;
         }
         var reward = set.Rewards[index];
+        // A mod may put a mandatory picker inside an optional reward set.
+        // Decline the outer entry before it can force a forbidden pick.
+        if (!set.DisallowSkipping && reward is CardReward { CanSkip: false, CanReroll: false } locked &&
+            locked._cards.Count > 0 && locked.Cards.All(Vetoed))
+        {
+            bool assisted = VoteSettings.Local.HostPicksUnknown && locked.Cards.Any(UnknownCard);
+            if (assisted && !MenuPick(reward, "timeout.reward", [MenuAction(Verb.Skip, GameRef.None)], out _))
+                return true;
+            Note(MarkPick(assisted, M("log.reward", M("log.skip"), Phrase.List(locked.Cards.Select(c => Title(c))))));
+            attempted.Add(reward);
+            return true;
+        }
+        // A single fixed reward bypasses CardReward.OnSelect. Decline only
+        // this entry, leaving gold, potions and other claims available.
+        if (InspectGains && reward is SpecialCardReward or RelicReward)
+        {
+            var claim = MenuAction(Verb.ChooseOption, GameRef.OfReward(reward, index));
+            var cards = PreviewCards(claim, Bot);
+            if (cards.Length != 0)
+            {
+                bool blocked = !set.DisallowSkipping && cards.Any(Vetoed);
+                bool manual = VoteSettings.Local.HostPicksUnknown && cards.Any(UnknownCard);
+                if (manual)
+                {
+                    var legal = new List<LegalAction>();
+                    if (!blocked) legal.Add(claim);
+                    if (!set.DisallowSkipping) legal.Add(MenuAction(Verb.Skip, GameRef.None));
+                    if (!MenuPick(reward, "timeout.reward", legal, out var action)) return true;
+                    blocked = action?.Verb == Verb.Skip;
+                }
+                var names = Phrase.List(cards.Select(c => Title(c)));
+                if (manual || blocked || cards.Any(Vetoed))
+                    Note(MarkPick(manual, ExplainVeto(M("log.reward", blocked ? M("log.skip") : names, names),
+                        !blocked && cards.Any(Vetoed))));
+                if (blocked)
+                {
+                    attempted.Add(reward);
+                    return true;
+                }
+            }
+        }
         attempted.Add(reward);
         waitRewardUntil = Godot.Time.GetTicksMsec() + 500;
         Entry.Info($"Reward {reward.GetType().Name}");
-        if (reward is GoldReward gold) Note(T($"领取 {gold.Amount} 金币", $"Collect {gold.Amount} gold"));
-        if (reward is RelicReward relic) Note(T("领取遗物  ", "Claim relic  ") + Title(relic.Relic));
+        if (reward is GoldReward gold) Note(M("log.gold", gold.Amount));
+        if (reward is RelicReward relic) Note(M("log.getRelic", Title(relic.Relic)));
         if (reward is PotionReward potion)
-            Note((Bot.HasOpenPotionSlots ? T("领取药水  ", "Take potion  ") : T("药水栏已满，跳过  ", "Belt full, skip  ")) + Title(potion.Potion));
+            Note(M(Bot.HasOpenPotionSlots ? "log.getPotion" : "log.fullBelt", Title(potion.Potion)));
         Send(new RewardSelectedMessage { setId = set.Id, rewardIndex = index, location = Location });
         return true;
     }
@@ -175,30 +216,64 @@ internal sealed partial class Team
             return false;
         }
         if (sync.GetPlayerVote(Bot).voteReceived || votedChest == room) return true;
-        // Do not inspect another seat's vote. Each AI scores the entire offer for itself.
+        // A predicted local click is not yet a vote. Only count choices that
+        // the game's synchronizer has accepted, including an explicit skip.
+        var reserved = new HashSet<int>();
+        if (!contestRelics)
+        {
+            foreach (var player in Run.Players)
+            {
+                if (Lobby.IsBot(player.NetId) || Manager.RunLobby is { } lobby &&
+                    !lobby.PlayerIds.Contains(player.NetId)) continue;
+                int slot = Run.GetPlayerSlotIndex(player);
+                if (slot >= sync._votes.Count || !sync._votes[slot].voteReceived) return true;
+                if (sync._votes[slot].index is int held) reserved.Add(held);
+            }
+        }
         var ctx = new TreasureContext { Room = (TreasureRoom)room!, Relics = relics };
         var d = new Decision(DecisionKind.Treasure, null, Seat, (int)TreasurePhase.Relic, ctx);
         for (int i = 0; i < relics.Count; i++)
-            d.Add(Verb.ChooseOption, Seat, GameRef.OfTreasureRelic(relics[i], i));
-        if (!Query(d, out var pick)) return true;
-        int index = pick?.Source.Index ?? Enumerable.Range(0, relics.Count)
+            if (!reserved.Contains(i)) d.Add(Verb.ChooseOption, Seat, GameRef.OfTreasureRelic(relics[i], i));
+        // A chest permits an explicit pass. Remove a vetoed relic even
+        // when no unclaimed alternative remains.
+        bool yielded = d.Actions.Count == 0;
+        if (InspectGains) d.Add(Verb.Skip, Seat);
+        bool assisted = FilterGains(d.Actions);
+        if (!assisted) d.Actions.RemoveAll(a => a.Verb == Verb.Skip);
+        LegalAction? pick = null;
+        if (assisted && !MenuPick(room!, "timeout.treasure", d.Actions, out pick)) return true;
+        if (d.Actions.Count == 0 || pick?.Verb == Verb.Skip)
+        {
+            wanted = null;
+            Entry.Info($"Treasure yield player={Bot.NetId} " + (yielded ? "no unclaimed relic" : "pass"));
+            Note(MarkPick(assisted, M(yielded ? "chest.yield" : "log.skip")));
+            VoteForRelic(null);
+            return true;
+        }
+        if (!assisted && !Query(d, out pick)) return true;
+        int index = pick?.Source.Index ?? d.Actions.Select(a => a.Source.Index)
             .OrderByDescending(i => RelicScore(relics[i])).First();
         wanted = relics[index];
-        votedChest = room;
         Entry.Info($"Treasure vote player={Bot.NetId} index={index} wants={wanted.Id.Entry}");
-        Note(T("宝箱首选  ", "Chest vote  ") + Title(wanted));
+        Note(MarkPick(assisted, M("chest.want", Title(wanted))));
+        VoteForRelic(index);
+        return true;
+    }
+
+    private void VoteForRelic(int? index)
+    {
+        votedChest = room;
 #if STS2_BETA
-        Submit(new PickRelicAction(Bot, index, sync._currentRound));
+        Submit(new PickRelicAction(Bot, index, Manager.TreasureRoomRelicSynchronizer._currentRound));
 #else
         Submit(new PickRelicAction(Bot, index));
 #endif
-        return true;
     }
 
     private AbstractRoom? votedChest;
     private RelicModel? wanted;
     // The vanilla result is known before the fight animation. Don't spoil the roll.
-    private string? pendingAward;
+    private Phrase? pendingAward;
 
     private int RelicScore(RelicModel relic)
     {
@@ -230,20 +305,19 @@ internal sealed partial class Team
                 if (award != null)
                 {
                     Entry.Info($"Treasure result player={t.Bot.NetId} type={award.type} wanted={t.wanted?.Id.Entry} actual={award.relic.Id.Entry}");
-                    var label = award.type switch
+                    t.pendingAward = award.type switch
                     {
-                        RelicPickingResultType.ConsolationPrize => T($"未抢到{Title(t.wanted)}，改获  ", $"Lost {Title(t.wanted)}, received  "),
-                        RelicPickingResultType.FoughtOver => T("争夺成功  ", "Won the roll  "),
-                        _ => T("获得遗物  ", "Received  ")
+                        RelicPickingResultType.ConsolationPrize => M("chest.lost", Title(t.wanted), Title(award.relic)),
+                        RelicPickingResultType.FoughtOver => M("chest.won", Title(award.relic)),
+                        _ => M("chest.received", Title(award.relic))
                     };
-                    t.pendingAward = label + Title(award.relic);
                 }
                 else if (t.votedChest == t.Run.CurrentRoom && t.wanted != null)
                 {
                     Entry.Info($"Treasure result player={t.Bot.NetId} type=NoRemainder wanted={t.wanted.Id.Entry}");
-                    t.pendingAward = T($"未抢到{Title(t.wanted)}，没有剩余遗物", $"Lost {Title(t.wanted)}, no relics left");
+                    t.pendingAward = M("chest.none", Title(t.wanted));
                 }
-                else if (results.Count == 0) t.pendingAward = T("宝箱中没有遗物", "Empty chest");
+                else if (results.Count == 0) t.pendingAward = M("chest.empty");
             }
         }
     }

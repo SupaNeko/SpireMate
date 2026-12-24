@@ -157,7 +157,7 @@ internal static class Lobby
             // The offline platform normally uses a debug name or the raw account ID.
             if (platformType == PlatformType.None && CouchHost.LocalId == playerId)
             {
-                __result = Caption.T("我", "You");
+                __result = Locale.T("player.you");
                 return false;
             }
             if (!IsBot(playerId)) return true;

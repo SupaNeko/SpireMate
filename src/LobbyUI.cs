@@ -13,8 +13,6 @@ namespace SpireMate;
 
 internal static partial class LobbyUI
 {
-    static string L(string cn, string en) => Caption.T(cn, en);
-
     static void ClearBar(Control screen)
     {
         var old = screen.GetNodeOrNull<Control>("SpireMateBar");
@@ -32,10 +30,22 @@ internal static partial class LobbyUI
         bar.OffsetBottom = 80;
         bar.AddThemeConstantOverride("separation", 10);
         var timer = new Timer { WaitTime = 0.12, Autostart = true }.Into(bar);
-        void Align() => bar.Visible = MegaCrit.Sts2.Core.Nodes.CommonUi.NModalContainer.Instance?.OpenModal == null;
+        void Align() => bar.Visible = MegaCrit.Sts2.Core.Nodes.CommonUi.NModalContainer.Instance?.OpenModal == null &&
+            (screen is not NMainMenu main || !main.SubmenuStack.SubmenusOpen &&
+             main.GetNode<Control>("MainMenuTextButtons").Visible);
         timer.Timeout += Align;
         Align();
         return bar;
+    }
+
+    [HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu._Ready))]
+    private static class MainSettings
+    {
+        static void Postfix(NMainMenu __instance)
+        {
+            var bar = Bar(__instance);
+            SettingsWindow.Launch(__instance, bar, () => !__instance.SubmenuStack.SubmenusOpen);
+        }
     }
 
     [HarmonyPatch(typeof(NMultiplayerSubmenu), "UpdateButtons")]
@@ -44,12 +54,18 @@ internal static partial class LobbyUI
         static void Postfix(NMultiplayerSubmenu __instance)
         {
             var bar = Bar(__instance);
-            var start = Ui.Button(L("SpireMate  ·  本地 AI 组队", "SpireMate  ·  Local co-op"), () => Lobby.OpenLocal(__instance));
+            var start = Ui.Button("", () => Lobby.OpenLocal(__instance));
             start.Name = "LocalCoop";
             bar.AddChild(start);
             start.Disabled = SaveManager.Instance.HasMultiplayerRunSave;
-            start.TooltipText = start.Disabled ? L("请先完成现有多人存档", "Finish the existing co-op run first")
-                : L("仅你和 AI，不创建在线房间", "Play with AI without opening a network lobby");
+            void Update()
+            {
+                start.Text = Locale.T("menu.local");
+                start.TooltipText = Locale.T(start.Disabled ? "menu.finish" : "menu.offline");
+            }
+            Update();
+            SettingsWindow.Launch(__instance, bar, () => true, Update);
+            bar.VisibilityChanged += () => { if (bar.IsVisibleInTree()) Update(); };
         }
     }
 

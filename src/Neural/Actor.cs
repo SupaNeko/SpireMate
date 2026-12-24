@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 
 namespace SpireMate.Neural;
 
@@ -18,7 +19,7 @@ internal sealed class Actor
     internal readonly int Flags, VocabHash, CatalogHash;
     internal readonly string Role;
 
-    internal Actor(string directory, string role)
+    internal Actor(string directory, string role, CancellationToken cancellation = default)
     {
         string checksum;
         Role = role;
@@ -34,6 +35,7 @@ internal sealed class Actor
             default: throw new InvalidDataException("Unknown character " + role);
         }
         using var f = File.OpenRead(Path.Combine(directory, role+".safetensors"));
+        cancellation.ThrowIfCancellationRequested();
         if (f.Length > 128*1024*1024 || !BitConverter.IsLittleEndian ||
             !SHA256.HashData(f).AsSpan().SequenceEqual(Convert.FromHexString(checksum)))
             throw new InvalidDataException("Invalid policy checksum " + role);
@@ -55,6 +57,7 @@ internal sealed class Actor
         var rows = new List<T>();
         foreach (var field in json.RootElement.EnumerateObject())
         {
+            cancellation.ThrowIfCancellationRequested();
             if (field.NameEquals("__metadata__")) continue;
             var desc = field.Value;
             var span = desc.GetProperty("data_offsets");
@@ -72,9 +75,9 @@ internal sealed class Actor
         weights = rows.ToArray();
     }
 
-    internal float[] Scores(T[] inputs, out long scratchBytes)
+    internal float[] Scores(T[] inputs, out long scratchBytes, CancellationToken cancellation = default)
     {
-        using var scope = new T.Scratch();
+        using var scope = new T.Scratch(cancellation);
         var scores = run(inputs, weights);
         var result = new float[scores.Count];
         for (int i=0; i<result.Length; i++) result[i] = scores.At(i);

@@ -92,6 +92,7 @@ namespace SpireMate
     }
     internal sealed class Policy
     {
+        public bool LastTimedOut { get; set; }
         public Func<List<LegalAction>, float[]?> Rank = a => a.Select(_ => 0f).ToArray();
         public Func<List<LegalAction>, int> Choose = actions => actions.FindIndex(a => a.Verb == Verb.EndTurn);
         public bool Busy;
@@ -116,6 +117,8 @@ namespace SpireMate
     }
     internal sealed partial class Team
     {
+        public int TimeoutCount { get; private set; }
+        private void ReportTimeout(DecisionKind kind) => TimeoutCount++;
         public RunState Run { get; }
         public Player Bot { get; }
         public RunManager Manager { get; }
@@ -132,6 +135,7 @@ namespace SpireMate
         public int Plays => plays;
         public bool FailSubmit { get; set; }
         public int UndoCount => Sent.OfType<UndoEndPlayerTurnAction>().Count();
+        public static void HoldForTest(HostTurn? turn, params Team[] bots) => ApplyHold(bots, turn);
         public Team(Team? peer = null, bool after = false, bool smart = false)
         {
             timing = after ? CombatTiming.AfterHumans : smart ? CombatTiming.Smart : CombatTiming.Immediate;
@@ -183,9 +187,8 @@ namespace SpireMate
             var lead = bots[0];
             lead.joint!.Step(bots, lead.Manager, lead.Run.Players[0].NetId, lead.time);
         }
-        private static string T(string zh, string en) => zh;
         private static string Title(AbstractModel model) => model.Entry;
-        private void BattleNote(string text) => Notes.Add(text);
+        private void BattleNote(Phrase text) => Notes.Add(text.ToString());
         private void Submit(GameAction action)
         {
             if (action.Owner != Bot || action is not UndoEndPlayerTurnAction && Cm.IsPlayerReadyToEndTurn(Bot))

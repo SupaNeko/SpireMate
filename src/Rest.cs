@@ -19,8 +19,10 @@ internal sealed partial class Team
         for (int i = 0; i < options.Count; i++)
             if (options[i].IsEnabled) d.Add(Verb.ChooseOption, Seat, GameRef.OfRestOption(options[i], i));
         if (ctx.Successes > 0) d.Add(Verb.Proceed, Seat);
-        if (!Query(d, out var pick)) return true;
-        var index = pick?.Source.Index ?? Enumerable.Range(0, options.Count).Where(i => options[i].IsEnabled)
+        bool assisted = FilterGains(d.Actions);
+        LegalAction? pick;
+        if (assisted ? !MenuPick(room!, "term.rest", d.Actions, out pick) : !Query(d, out pick)) return true;
+        var index = pick?.Source.Index ?? d.Actions.Where(a => a.Verb == Verb.ChooseOption).Select(a => a.Source.Index)
             .OrderByDescending(i => options[i].OptionId switch
             {
                 "HEAL" => low ? 100 : 20,
@@ -29,17 +31,23 @@ internal sealed partial class Team
                 "DIG" or "LIFT" => 55,
                 _ => 30
             }).FirstOrDefault(-1);
-        if (index < 0) Send(new RestSiteSkippedMessage { Location = Location });
+        if (index < 0)
+        {
+            if (assisted) Note(M("assist.record", M("log.skip")));
+            Send(new RestSiteSkippedMessage { Location = Location });
+        }
         else if (!ReferenceEquals(lastRest, options[index]))
         {
             lastRest = options[index];
             Entry.Info("Rest " + options[index].OptionId);
             var key = options[index].OptionId;
-            Note(T("篝火  ", "Rest site  ") + (key switch
+            Phrase action = key switch
             {
-                "SMITH" => T("锻造", "Smith"), "HEAL" => T("休息", "Heal"), "MEND" => T("修补", "Mend"),
-                "DIG" => T("挖掘", "Dig"), "LIFT" => T("举重", "Lift"), _ => key
-            }));
+                "SMITH" => M("rest.smith"), "HEAL" => M("rest.heal"), "MEND" => M("rest.mend"),
+                "DIG" => M("rest.dig"), "LIFT" => M("rest.lift"),
+                _ => Phrase.Game("rest_site_ui", "OPTION_" + key + ".name", key)
+            };
+            Note(MarkPick(assisted, M("rest.action", M("term.rest"), action)));
             Send(new OptionIndexChosenMessage { type = OptionIndexType.RestSite, optionIndex = (uint)index, location = Location });
         }
         return true;

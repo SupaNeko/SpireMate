@@ -33,6 +33,7 @@ internal sealed partial class Team
     private readonly CombatTiming timing;
     private readonly VoteMode routeMode = VoteSettings.Local.RouteMode;
     private readonly VoteMode sharedEventMode = VoteSettings.Local.SharedEventMode;
+    private readonly bool contestRelics = VoteSettings.Local.ContestRelics;
     private static System.Threading.Tasks.Task? generatingMap;
 
     // Regeneration increments the vote generation before asynchronous relic hooks
@@ -44,6 +45,7 @@ internal sealed partial class Team
     }
     internal static void Release()
     {
+        if (heldTurn != null && active.Length > 0) ChangeHold(null);
         if (active.Length > 0) active[0].joint?.Model.Dispose();
         foreach (var member in active) member.policy?.Dispose();
         active = Array.Empty<Team>();
@@ -87,6 +89,8 @@ internal sealed partial class Team
     {
         var teams = Controlled();
         if (teams.Length == 0) { if (Running) Release(); return; }
+        if (heldTurn != null && !heldTurn.Current(MegaCrit.Sts2.Core.Combat.CombatManager.Instance, Manager))
+            ChangeHold(null);
         foreach (var team in teams)
         {
             try { team.Step(now); }
@@ -103,14 +107,21 @@ internal sealed partial class Team
     {
         try
         {
-            Journal.ReportMode(this, joint?.Model.Disabled == true ? "Fallback" : policy?.Status ?? "Fallback");
+            var engine = joint != null && answers.Count == 0 && MegaCrit.Sts2.Core.Combat.CombatManager.Instance.IsInProgress
+                ? joint.Model : policy;
+            Journal.ReportMode(this, engine?.Status ?? "Fallback");
             WatchDeck(now);
         }
         catch (Exception e) { Entry.Error(e); }
         if (deferred.TryDequeue(out var deliver)) { deliver(); return; }
         if (DrainChoices() || Host.IsGameLoading || now < nextThink) return;
         nextThink = now + 220;
-        Decide(now);
+        menuSeen = false;
+        try { Decide(now); }
+        finally
+        {
+            if (!menuSeen) { menuHelp = null; menuOwner = null; }
+        }
     }
 
     internal void Send<T>(T message) where T : INetMessage
