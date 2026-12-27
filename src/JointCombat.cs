@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Runs;
 using SpireHost.Driver;
 
@@ -123,6 +125,7 @@ internal sealed partial class Team
             {
                 int bit = 1 << team.Run.GetPlayerSlotIndex(team.Bot);
                 if ((bit & eligible) == 0) continue;
+                if (team.Bot.PlayerCombatState is { } actor) team.FilterRejected(board, actor, offer);
                 if (team.timing == CombatTiming.Smart) smart |= bit;
                 if (team.plays >= PlayLimit && team.combat == board.State &&
                     team.turn == team.Bot.PlayerCombatState?.TurnNumber) capped |= bit;
@@ -177,7 +180,13 @@ internal sealed partial class Team
                     row = team.decision.Actions.FindIndex(a => a.Seat == pick.Seat && a.Verb == pick.Verb &&
                         a.Source.Index == pick.Source.Index && ReferenceEquals(a.Source.Object, pick.Source.Object) &&
                         a.Target.Index == pick.Target.Index && ReferenceEquals(a.Target.Object, pick.Target.Object));
-                    if (row < 0) return; // stale, never reinterpret a joint row as a personal index
+                    if (row < 0)
+                    {
+                        // Never reinterpret a stale joint index as a personal one.
+                        if (pick.Verb == Verb.PlayCard && pcs.Hand.Cards.Contains(pick.Source.Card))
+                            team.Reject(board.State, pcs, pick.Source.Card, pick.Target.Object as Creature, "offer changed");
+                        return;
+                    }
                 }
                 if (capped == 0 && policy.LastTimedOut) team.ReportTimeout(DecisionKind.Combat);
                 team.ExecuteSeat(pcs, row, now);

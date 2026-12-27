@@ -71,6 +71,8 @@ internal sealed partial class Team
         if (CombatManager.Instance.IsInProgress) { Combat(now); return; }
         endedTurn = null;
         if (timing == CombatTiming.Smart) Journal.ReportWait(this, SmartWait.None);
+        if (room != null && answers.Count == 0 && Preferences.AdjustedPotions > 0 &&
+            !WaitingForInitialMap() && DiscardUnwanted(now, inCombat: false)) return;
         if (Rewards()) return;
         if (now < eventAt || room == null || answers.Count > 0) return;
         if (room is CombatRoom fight)
@@ -143,6 +145,14 @@ internal sealed partial class Team
             return true;
         }
         var reward = set.Rewards[index];
+        // Only skip the individual bottle. Continue processing gold, cards
+        // and other rewards, even when a prohibited potion is listed first.
+        if (!set.DisallowSkipping && reward is PotionReward { Potion: { } bottle } && RejectPotion(bottle))
+        {
+            attempted.Add(reward);
+            Note(M("log.skipPotion", Title(bottle)));
+            return true;
+        }
         // A mod may put a mandatory picker inside an optional reward set.
         // Decline the outer entry before it can force a forbidden pick.
         if (!set.DisallowSkipping && reward is CardReward { CanSkip: false, CanReroll: false } locked &&
@@ -190,7 +200,8 @@ internal sealed partial class Team
         if (reward is GoldReward gold) Note(M("log.gold", gold.Amount));
         if (reward is RelicReward relic) Note(M("log.getRelic", Title(relic.Relic)));
         if (reward is PotionReward potion)
-            Note(M(Bot.HasOpenPotionSlots ? "log.getPotion" : "log.fullBelt", Title(potion.Potion)));
+            Note(M(!Bot.HasOpenPotionSlots ? "log.fullBelt" :
+                potion.Potion is { } required && RejectPotion(required) ? "log.forcedPotion" : "log.getPotion", Title(potion.Potion)));
         Send(new RewardSelectedMessage { setId = set.Id, rewardIndex = index, location = Location });
         return true;
     }

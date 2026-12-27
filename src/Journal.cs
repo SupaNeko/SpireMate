@@ -64,9 +64,6 @@ public struct SpireMateNotice : INetMessage
     }
 }
 
-// One host setting per lobby/run. Numeric order matches the lobby selector.
-internal enum RunModel { Classic, Universal }
-
 internal static partial class Journal
 {
     private sealed record Snapshot(Dictionary<ulong, string> Names, List<Note> Records,

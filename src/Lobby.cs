@@ -92,7 +92,7 @@ internal static class Lobby
 
     // Reserved virtual seat, outside Steam's user ID range. Never a transport peer.
     public const ulong BotId = 0x53504952454DUL;
-    internal const int Capacity = 3;
+    internal const int Capacity = LocalParty.Capacity;
     internal static bool IsBot(ulong id) => id >= BotId && id < BotId + Capacity;
     internal static bool HasBot(StartRunLobby lobby) => lobby.Players.Any(p => IsBot(p.id));
     internal static bool CanEdit(StartRunLobby lobby) => lobby.GameMode == GameMode.Standard &&
@@ -108,13 +108,13 @@ internal static class Lobby
         _ => false
     };
 
-    internal static void Add(StartRunLobby lobby, CharacterModel character)
+    internal static ulong? Add(StartRunLobby lobby, CharacterModel character)
     {
         if (!Supports(character) || !CanEdit(lobby) || lobby.NetService is not NetHostGameService host ||
-            lobby.Players.Count >= Math.Min(lobby._maxPlayers, 4)) return;
+            lobby.Players.Count >= Math.Min(lobby._maxPlayers, 4)) return null;
         var id = Enumerable.Range(0, Capacity).Select(i => BotId + (ulong)i)
             .FirstOrDefault(x => !lobby.Players.Any(p => p.id == x));
-        if (id == 0) return;
+        if (id == 0) return null;
         Journal.NewSeat(host, id);
         var bot = lobby.LocalPlayer;
         bot.id = id;
@@ -125,6 +125,44 @@ internal static class Lobby
         host.SendMessage(joined);
         lobby.HandlePlayerJoinedMessage(joined, host.NetId);
         Entry.Info($"Joined as {character.Id.Entry}, slot {bot.slotId}, team of {lobby.Players.Count}");
+        return id;
+    }
+
+    // Only a new couch lobby starts with just its human. Online rooms and
+    // LoadRunLobby never consume this preset, even on the same computer.
+    internal static void PopulateLocal(StartRunLobby lobby, CharacterModel[] roles)
+    {
+        if (lobby.NetService is not NetHostGameService { NetHost: CouchHost } ||
+            !CanEdit(lobby) || lobby.Players.Count != 1 || HasBot(lobby) || roles.Length == 0) return;
+        if (VoteSettings.Local.LastLocalParty is not { } party)
+        {
+            Add(lobby, roles[0]);
+            return;
+        }
+        foreach (var mate in party.Seats)
+        {
+            // A beta-only class may be absent on the stable branch.
+            var character = roles.FirstOrDefault(role => role.Id.Entry == mate.Character) ?? roles[0];
+            if (Add(lobby, character) is not { } id) break;
+            Journal.Rename(lobby, id, mate.Name);
+            Journal.SetTiming(lobby, id, mate.Timing);
+        }
+        Journal.SetModel(lobby, party.Model);
+    }
+
+    // This runs once after a new local game actually starts. Opening or
+    // abandoning the editor, loading a save and joining online never write it.
+    [HarmonyPatch(typeof(RunManager), nameof(RunManager.SetUpNewMultiplayer))]
+    private static class RememberLocalParty
+    {
+        static void Postfix(StartRunLobby lobby)
+        {
+            if (lobby.NetService is not NetHostGameService { NetHost: CouchHost }) return;
+            var seats = lobby.Players.Where(p => IsBot(p.id)).OrderBy(p => p.slotId)
+                .Select(p => new LocalMate(p.character.Id.Entry, Journal.Name(p.id), Journal.TimingFor(p.id)))
+                .ToArray();
+            VoteSettings.Local.RememberLocalParty(new(Journal.Model, seats));
+        }
     }
 
     internal static void Change(StartRunLobby lobby, CharacterModel character, ulong id = BotId)

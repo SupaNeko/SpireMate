@@ -117,6 +117,9 @@ namespace SpireMate
     }
     internal sealed partial class Team
     {
+        private static Team[] active = [];
+        internal static VoteSettings Preferences { get; set; } = new("");
+        internal bool DropOutside() => DiscardUnwanted(time, inCombat: false);
         public int TimeoutCount { get; private set; }
         private void ReportTimeout(DecisionKind kind) => TimeoutCount++;
         public RunState Run { get; }
@@ -152,6 +155,7 @@ namespace SpireMate
                 Manager.RunLobby.PlayerIds.Add(last.NetId);
             }
             Bot = Run.Players[index];
+            active = peer == null ? [this] : [.. active, this];
             Journal.Modes[Bot.NetId] = timing;
             if (peer != null) return;
             CombatManager.Instance = new CombatManager { _turnState = new(new(Run.Players)) };
@@ -189,6 +193,7 @@ namespace SpireMate
         }
         private static string Title(AbstractModel model) => model.Entry;
         private void BattleNote(Phrase text) => Notes.Add(text.ToString());
+        private void Note(Phrase text) => Notes.Add(text.ToString());
         private void Submit(GameAction action)
         {
             if (action.Owner != Bot || action is not UndoEndPlayerTurnAction && Cm.IsPlayerReadyToEndTurn(Bot))
@@ -212,6 +217,7 @@ namespace SpireMate
                 case UndoEndPlayerTurnAction undo when undo.Turn == Pcs.TurnNumber: Phase.PlayersReadyToEndTurn.Remove(Bot); break;
                 case PlayCardAction play: Pcs.Hand.Cards.Remove(play.Card); break;
                 case UsePotionAction use: Bot.PotionSlots[Bot.PotionSlots.IndexOf(use.Potion)] = null; break;
+                case DiscardPotionGameAction drop: Bot.PotionSlots[(int)drop.Index] = null; break;
             }
             action.Done.SetResult();
         }

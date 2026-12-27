@@ -55,6 +55,7 @@ internal sealed partial class Team
             nextThink = now + 80;
             return;
         }
+        if (DiscardUnwanted(now, inCombat: true)) return;
         if (joint != null)
         {
             joint.Offer(this);
@@ -107,6 +108,7 @@ internal sealed partial class Team
             combat = context.State;
             plays = 0;
         }
+        FilterRejected(context, pcs, decision);
         decision.SealForTest(allowAbandon: false);
         return true;
     }
@@ -136,22 +138,34 @@ internal sealed partial class Team
         {
             case Verb.PlayCard:
                 var card = action.Source.Card;
-                if (card.Owner != Bot || !pcs.Hand.Cards.Contains(card) || !card.CanPlay() || !card.IsValidTarget(target)) return;
+                if (card.Owner != Bot || !pcs.Hand.Cards.Contains(card)) return;
+                if (!card.CanPlay())
+                {
+                    Reject(context.State, pcs, card, null, "card unavailable");
+                    return;
+                }
+                if (!card.IsValidTarget(target))
+                {
+                    Reject(context.State, pcs, card, target, "invalid target");
+                    return;
+                }
+                var play = new PlayCardAction(card, target);
+                var before = ObservePlay(context.State, pcs);
+                Submit(play);
+                submitted = new(before, card, target, play);
+                plays++;
                 Entry.Info($"Turn {turn} play {card.Id.Entry} -> {target?.CombatId}");
                 BattleNote(M("log.play", Title(card), Caption.Target(target)));
-                Submit(new PlayCardAction(card, target));
-                plays++;
                 break;
             case Verb.UsePotion:
-                var potion = Bot.PotionSlots[action.Source.Index];
-                if (potion == null || potion.Owner != Bot) return;
+                if (SelectablePotion(action.Source.Index) is not { } potion) return;
                 Entry.Info($"Turn {turn} potion {potion.Id.Entry}");
                 BattleNote(M("log.use", Title(potion), Caption.Target(target)));
                 Submit(new UsePotionAction(potion, target ?? (potion.IsValidTarget(Bot.Creature) ? Bot.Creature : null), true));
                 plays++;
                 break;
             case Verb.DiscardPotion:
-                if (Bot.PotionSlots[action.Source.Index] is not { } bottle || bottle.Owner != Bot || bottle.IsQueued) return;
+                if (SelectablePotion(action.Source.Index) is not { } bottle) return;
                 BattleNote(M("log.discardPotion", Title(bottle)));
                 Submit(new DiscardPotionGameAction(Bot, (uint)action.Source.Index, true));
                 plays++;

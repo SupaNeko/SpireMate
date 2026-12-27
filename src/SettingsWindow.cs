@@ -14,7 +14,7 @@ internal sealed class SettingsWindow
     private readonly PanelContainer panel;
     private readonly VBoxContainer general;
     private readonly Label title, saved;
-    private readonly Button close, generalTab, cardTab;
+    private readonly Button close, generalTab, cardTab, potionTab;
     private readonly ScrollContainer scroll;
     private readonly VBoxContainer body;
     private readonly Action languageChanged;
@@ -23,6 +23,7 @@ internal sealed class SettingsWindow
     private readonly Label unknownTitle, unknownHelp;
     private readonly Label routeTitle, eventTitle, relicTitle, routeHelp, eventHelp, relicHelp;
     private CardPreferences? cards;
+    private PotionPreferences? potions;
     private string language = "";
 
     internal static Action<bool> Launch(Control screen, Control row, Func<bool> canEdit, Action? translated = null)
@@ -101,6 +102,8 @@ internal sealed class SettingsWindow
         generalTab.Name = "MateSettingsGeneral";
         cardTab = Ui.Button("", OpenCards, 18).Into(tabs);
         cardTab.Name = "MateSettingsCards";
+        potionTab = Ui.Button("", OpenPotions, 18).Into(tabs);
+        potionTab.Name = "MateSettingsPotions";
         saved = Ui.Text(tabs, "", 16, Ui.Muted, true);
         saved.Name = "MateSettingsSave";
         saved.MouseFilter = Control.MouseFilterEnum.Pass;
@@ -176,6 +179,7 @@ internal sealed class SettingsWindow
         title.Text = Locale.T("settings.title");
         generalTab.Text = Locale.T("settings.general");
         cardTab.Text = Locale.T("settings.cards");
+        potionTab.Text = Locale.T("settings.potions");
         close.Text = Locale.T("settings.close");
         routeTitle.Text = Locale.T("vote.route");
         eventTitle.Text = Locale.T("vote.events");
@@ -201,6 +205,12 @@ internal sealed class SettingsWindow
             body.RemoveChild(cards.Root);
             cards.Root.QueueFree();
             cards = null;
+        }
+        if (potions != null)
+        {
+            body.RemoveChild(potions.Root);
+            potions.Root.QueueFree();
+            potions = null;
         }
         if (language.Length > 0) languageChanged();
         language = Locale.Language;
@@ -235,28 +245,37 @@ internal sealed class SettingsWindow
         shade.Visible = true;
         refreshLanguage();
         UpdateValues();
-        if (cards != null) cards.Root.Visible = false;
-        general.Visible = true;
-        Switch(false);
+        Switch(generalTab);
     }
 
     private void OpenCards()
     {
         if (!Editable()) return;
         cards ??= new CardPreferences(body, Editable, Status);
-        general.Visible = false;
-        cards.Open();
-        Switch(true);
+        Switch(cardTab, cards);
     }
 
-    private void Switch(bool cardPage)
+    private void OpenPotions()
     {
-        Ui.Style(generalTab, !cardPage, 18);
-        Ui.Style(cardTab, cardPage, 18);
-        generalTab.FocusMode = cardTab.FocusMode = close.FocusMode = Control.FocusModeEnum.All;
+        if (!Editable()) return;
+        CommitInput();
+        potions ??= new PotionPreferences(body, Editable, Status);
+        Switch(potionTab, potions);
+    }
+
+    private void Switch(Button active, PreferenceList? list = null)
+    {
+        general.Visible = active == generalTab;
+        if (cards != null) cards.Root.Visible = active == cardTab;
+        if (potions != null) potions.Root.Visible = active == potionTab;
+        list?.Open();
+        Ui.Style(generalTab, active == generalTab, 18);
+        Ui.Style(cardTab, active == cardTab, 18);
+        Ui.Style(potionTab, active == potionTab, 18);
+        generalTab.FocusMode = cardTab.FocusMode = potionTab.FocusMode = close.FocusMode = Control.FocusModeEnum.All;
         scroll.ScrollVertical = 0;
         Resize();
-        (cardPage ? cardTab : generalTab).GrabFocus();
+        active.GrabFocus();
     }
 
     private void Resize()

@@ -41,6 +41,14 @@ internal static class Lab
         static void Postfix(RunManager __instance, ref RoomType __result)
         {
             var scenario = CommandLineHelper.GetValue("scenario");
+            if (PotionProbe.Enabled)
+            {
+                __result = PotionProbe.Keep ? RoomType.Monster : __instance.DebugOnlyGetState()!.ActFloor switch
+                {
+                    1 => RoomType.Event, 2 => RoomType.Shop, 3 => RoomType.Monster, _ => RoomType.Treasure
+                };
+                return;
+            }
             if (UnknownProbe.Shop && __instance.DebugOnlyGetState()!.ActFloor == 1)
             {
                 __result = RoomType.Shop;
@@ -56,7 +64,7 @@ internal static class Lab
                 __result = RoomType.Event;
                 return;
             }
-            if (ChoiceProbe.Combat || UnknownProbe.Battle || PauseProbe.Enabled || SmartProbe.Enabled || scenario is "weights" or "delayed" or "timing" or "gift" or "energy" or "closing" or "relay" or "tutor")
+            if (QueenProbe.Enabled || ChoiceProbe.Combat || UnknownProbe.Battle || PauseProbe.Enabled || SmartProbe.Enabled || scenario is "weights" or "delayed" or "timing" or "gift" or "energy" or "closing" or "relay" or "tutor")
             {
                 __result = RoomType.Monster;
                 return;
@@ -114,7 +122,17 @@ internal static class Lab
     {
         static void Prefix(RunManager __instance, RoomType roomType, ref AbstractModel? model)
         {
-            if (UnknownProbe.Chain && roomType == RoomType.Event)
+            if (PotionProbe.Keep && roomType == RoomType.Monster)
+            {
+                model = ModelDb.Encounter<MegaCrit.Sts2.Core.Models.Encounters.DecimillipedeElite>().ToMutable();
+                return;
+            }
+            if (QueenProbe.Enabled && roomType == RoomType.Monster)
+            {
+                model = ModelDb.Encounter<MegaCrit.Sts2.Core.Models.Encounters.QueenBoss>().ToMutable();
+                return;
+            }
+            if ((UnknownProbe.Chain || PotionProbe.Enabled) && roomType == RoomType.Event)
             {
                 model = ModelDb.Event<TabletOfTruth>();
                 return;
@@ -254,7 +272,11 @@ internal static class Lab
     static int limit;
     static bool quit;
     internal static bool Finished => quit || (limit > 0 && RunManager.Instance.DebugOnlyGetState() is { } run &&
-        (run.TotalFloor >= limit || (Journey.Enabled && run.CurrentRoom?.IsVictoryRoom == true)));
+        ReachedGoal(run));
+
+    private static bool ReachedGoal(RunState run) => PotionProbe.Keep || PotionProbe.Resume ? PotionProbe.Observed :
+        QueenProbe.Enabled ? QueenProbe.Done :
+        run.TotalFloor >= limit || (Journey.Enabled && run.CurrentRoom?.IsVictoryRoom == true);
 
     static string Snapshot(Player p)
     {
@@ -328,6 +350,10 @@ internal static class Lab
             if (top is NMultiplayerLoadGameScreen load)
             {
                 if (load._runLobby == null || load._runLobby.Players.Count < load._runLobby.Run.Players.Count) return;
+                // --fastmp=load can land here on the first menu frame. Starting
+                // NRun during Common preloading races Godot scene loading.
+                var loader = NAssetLoader.Instance;
+                if (!loader._sessions.IsEmpty || loader._currentSession is { IsCompleted: false }) return;
                 if (load.FindChild("MateModel", true, false) != null) throw new Exception("Editable model on resume");
                 if (role == "load")
                 {
@@ -349,6 +375,7 @@ internal static class Lab
             int target = int.Parse(CommandLineHelper.GetValue("mates") ?? "1");
             int humans = int.Parse(CommandLineHelper.GetValue("humans") ?? (role == "local" ? "1" : "2"));
             bool guest = role.StartsWith("client", StringComparison.Ordinal);
+            if (!guest) PartyProbe.Initial(select);
             if (guest && (select.FindChild("ToggleAI", true, false) != null || select.FindChild("MateModel", true, false) != null ||
                 select.FindChild("MateSettings", true, false) != null))
                 throw new Exception("LAB guest can see AI management");
@@ -376,6 +403,12 @@ internal static class Lab
                     next = now + 1850;
                     return;
                 }
+            }
+            if (!guest && !configured && PartyProbe.Restore)
+            {
+                PartyProbe.CheckRestore(select, target, selected.Id.Entry, TestName);
+                configured = true;
+                return;
             }
             if (!guest && !configured)
             {
@@ -454,6 +487,7 @@ internal static class Lab
             if (!guest) game.DebugSeedOverride = CommandLineHelper.GetValue("test-seed") ?? "SPIREMATE";
             started = true;
             Entry.Info($"LAB ready {lobby.Players.Count}");
+            if (!guest) PartyProbe.BeforeReady();
             lobby.SetReady(true);
             Journal.SetModel(lobby, TimingProbe.Model == RunModel.Classic ? RunModel.Universal : RunModel.Classic);
             if (Journal.Model != TimingProbe.Model) throw new Exception("Run model changed after ready");
@@ -480,8 +514,18 @@ internal static class Lab
                 entered is TreasureRoom && CommandLineHelper.GetValue("scenario") == "early" ? 0UL : 700UL);
             return;
         }
-        if (run.TotalFloor >= limit || (Journey.Enabled && run.CurrentRoom.IsVictoryRoom))
+        if (ReachedGoal(run))
         {
+            if (PotionProbe.Enabled || PotionProbe.Resume)
+            {
+                PotionProbe.Verify(run);
+                Journal.Checkpoint();
+            }
+            if (QueenProbe.Enabled)
+            {
+                if (!QueenProbe.Settled(now)) return;
+                Journal.Checkpoint();
+            }
             TimingProbe.Snapshot(run);
             if (CommandLineHelper.GetValue("scenario") == "resumeAlerts")
                 TimeoutProbe.CheckRestoredHistory();
@@ -521,6 +565,15 @@ internal static class Lab
             if (CombatReadiness.Engine(cm, rm, out var state) != NotReady.Ready || state == null) return;
             if (TimingProbe.HoldOrUndo(me, cm, rm, now)) return;
             if (CombatReadiness.Seat(cm, rm, me, true) != NotReady.Ready) return;
+            // Keep the bound support test on one settled board. Neither an
+            // extra human play nor an unended human should break or cause the wait.
+            if (QueenProbe.Support && me.PlayerCombatState?.TurnNumber == 2)
+            {
+                var end = new EndPlayerTurnAction(me, 2);
+                if (role.StartsWith("client", StringComparison.Ordinal)) pendingGuestAction = end;
+                rm.ActionQueueSynchronizer.RequestEnqueue(end);
+                return;
+            }
             if (PauseProbe.Enabled && PauseProbe.Act(me, rm, state, now)) return;
             if (ChoiceProbe.Give(me, rm, state)) return;
             if (TimingProbe.Give(me, cm, rm, state, now)) return;

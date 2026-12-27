@@ -11,35 +11,17 @@ namespace SpireMate;
 
 // Build from the active game's model database only when the card tab is opened.
 // A save uses stable card IDs; titles and groups are display data, never keys.
-internal sealed class CardPreferences
+internal sealed class CardPreferences(Node parent, Func<bool> editable, Action changed)
+    : PreferenceList(parent, editable, changed, "MateCard", "cards", Catalog)
 {
-    private const int PageSize = 7;
-    private const int All = 0, Edited = 1, Multiplayer = 2, Shared = 3;
-    private sealed record Item(string Id, string Title, int Group);
-    private readonly Item[] catalog;
-    private readonly VoteSettings settings = VoteSettings.Local;
-    private readonly Func<bool> editable;
-    private readonly Action changed;
-    internal readonly VBoxContainer Root;
-    private readonly VBoxContainer rows;
-    private readonly OptionButton group;
-    private readonly LineEdit search;
-    private readonly Label summary, pages;
-    private readonly Button reset, back, next;
-    private bool confirm;
-    private int page;
+    private const int Multiplayer = 2, Shared = 3;
 
-    internal CardPreferences(Node parent, Func<bool> editable, Action changed)
+    protected override int Adjusted => settings.AdjustedCards;
+    protected override bool IsEdited(Item item) => settings.Offset(item.Id) != 0;
+    protected override void Reset() => settings.ClearOffsets();
+
+    private static IEnumerable<Item> Catalog(OptionButton group)
     {
-        this.editable = editable;
-        this.changed = changed;
-        Root = Ui.Column(parent, 12);
-        Root.Name = "MateCardPreferences";
-        SettingsWindow.Wrap(Root, Locale.T("cards.help"), 17, Ui.Muted);
-        var toolbar = Ui.Row(Root, 12);
-        group = SettingsWindow.Picker(toolbar, "MateCardGroup");
-        group.AddItem(Locale.T("cards.all"));
-        group.AddItem(Locale.T("cards.edited"));
         group.AddItem(Locale.T("cards.multi"));
         group.AddItem(Locale.T("cards.shared"));
 
@@ -52,123 +34,15 @@ internal sealed class CardPreferences
                 byRole.TryAdd(card.Id.Entry, index);
         }
         var retired = ModelDb.CardPool<DeprecatedCardPool>().AllCardIds.ToHashSet();
-        catalog = ModelDb.AllCards.Where(card => !retired.Contains(card.Id))
+        return ModelDb.AllCards.Where(card => !retired.Contains(card.Id))
             .DistinctBy(card => card.Id.Entry)
             .Select(card => new Item(card.Id.Entry, Caption.Title(card),
                 card.MultiplayerConstraint == CardMultiplayerConstraint.MultiplayerOnly ? Multiplayer :
-                byRole.GetValueOrDefault(card.Id.Entry, Shared)))
-            .OrderBy(item => item.Group).ThenBy(item => item.Title).ThenBy(item => item.Id).ToArray();
-
-        search = Input(toolbar, "MateCardSearch", 48);
-        search.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        search.ClearButtonEnabled = true;
-        search.PlaceholderText = Locale.T("cards.search");
-        summary = Ui.Text(toolbar, "", 16, Ui.Teal);
-        rows = Ui.Column(Root, 6);
-        rows.Name = "MateCardRows";
-        rows.CustomMinimumSize = new(0, PageSize * 54 - 6);
-        var footer = Ui.Row(Root, 12);
-        reset = ActionButton(footer, "", "MateResetAll", Clear);
-        reset.TooltipText = Locale.T("cards.resetHelp");
-        pages = Ui.Text(footer, "", 17, Ui.White, true);
-        pages.Name = "MateCardPage";
-        pages.HorizontalAlignment = HorizontalAlignment.Center;
-        back = ActionButton(footer, Locale.T("cards.prev"), "MateCardPrev", () => Render(page - 1));
-        next = ActionButton(footer, Locale.T("cards.next"), "MateCardNext", () => Render(page + 1));
-        search.TextChanged += _ => Render(0);
-        group.ItemSelected += _ => Render(0);
-        group.Select(All);
+                byRole.GetValueOrDefault(card.Id.Entry, Shared)));
     }
 
-    private static LineEdit Input(Node parent, string name, int length)
+    protected override void Controls(HBoxContainer row, Item item)
     {
-        var input = new LineEdit { Name = name, MaxLength = length, CustomMinimumSize = new(72, 42) }.Into(parent);
-        Ui.Type(input, 17);
-        input.AddThemeColorOverride("font_placeholder_color", new Color(Ui.Muted));
-        input.AddThemeColorOverride("caret_color", new Color(Ui.Teal));
-        input.AddThemeStyleboxOverride("normal", Ui.Surface("0C1721", Ui.Edge, 9, 6));
-        input.AddThemeStyleboxOverride("focus", Ui.Surface("12212D", Ui.Teal, 9, 6));
-        return input;
-    }
-
-    private static Button ActionButton(Node parent, string text, string name, Action click)
-    {
-        var button = Ui.Button(text, click, 16).Into(parent);
-        button.Name = name;
-        button.FocusMode = Control.FocusModeEnum.All;
-        return button;
-    }
-
-    internal void Open()
-    {
-        Root.Visible = true;
-        Render(page);
-    }
-
-    private void Count()
-    {
-        confirm = false;
-        reset.Disabled = settings.AdjustedCards == 0;
-        reset.Text = Locale.T("cards.resetAll");
-        reset.AddThemeColorOverride("font_color", new Color(Ui.Gold));
-        summary.Text = Locale.T("cards.count", settings.AdjustedCards);
-    }
-
-    private void Clear()
-    {
-        if (!editable() || !Root.Visible || settings.AdjustedCards == 0) return;
-        if (!confirm)
-        {
-            confirm = true;
-            reset.Text = Locale.T("cards.confirm", settings.AdjustedCards);
-            reset.AddThemeColorOverride("font_color", new Color(Ui.Ember));
-            return;
-        }
-        settings.ClearOffsets();
-        changed();
-        Render(0);
-    }
-
-    private void Render(int requested)
-    {
-        Count();
-        string term = search.Text.Trim();
-        bool Matches(Item item) => (group.Selected switch
-        {
-            All => true,
-            Edited => settings.Offset(item.Id) != 0,
-            _ => group.Selected == item.Group
-        }) && (term.Length == 0 || item.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
-            || item.Id.Contains(term, StringComparison.OrdinalIgnoreCase));
-        var matches = catalog.Where(Matches).ToArray();
-        int count = Math.Max(1, (matches.Length + PageSize - 1) / PageSize);
-        page = Math.Clamp(requested, 0, count - 1);
-        pages.Text = Locale.T("cards.page", matches.Length, page + 1, count);
-        next.Disabled = page + 1 >= count;
-        back.Disabled = page == 0;
-        Ui.Empty(rows);
-        if (matches.Length == 0)
-        {
-            var empty = Ui.Text(rows, Locale.T(group.Selected == Edited && term.Length == 0 ?
-                "cards.noEdits" : "cards.empty"), 19, Ui.Muted);
-            empty.HorizontalAlignment = HorizontalAlignment.Center;
-            empty.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
-        }
-        foreach (var item in matches.Skip(page * PageSize).Take(PageSize)) AddRow(item);
-    }
-
-    private void AddRow(Item item)
-    {
-        var row = Ui.Row(rows, 10);
-        row.Name = "MateCard_" + item.Id;
-        row.CustomMinimumSize = new(0, 48);
-        var names = Ui.Column(row, 0);
-        names.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        names.SizeFlagsStretchRatio = 1.2f;
-        names.MouseFilter = Control.MouseFilterEnum.Pass;
-        names.TooltipText = item.Title + "\n" + item.Id;
-        Ui.Text(names, item.Title, 18, Ui.White, true);
-        Ui.Text(names, group.GetItemText(item.Group), 14, Ui.Muted, true);
         Action<int> apply = null!;
         var veto = ActionButton(row, Locale.T("cards.never"), "MateVeto", () => apply(-100));
         var slider = new HSlider
@@ -193,17 +67,10 @@ internal sealed class CardPreferences
         }
         apply = number =>
         {
-            if (!editable() || !row.IsVisibleInTree()) return;
+            if (!CanEdit(row)) return;
             settings.SetOffset(item.Id, number);
             Display(settings.Offset(item.Id));
-            Count();
-            changed();
-            if (group.Selected == Edited && number == 0)
-                Callable.From(() =>
-                {
-                    if (GodotObject.IsInstanceValid(Root) && Root.IsVisibleInTree() && group.Selected == Edited)
-                        Render(page);
-                }).CallDeferred();
+            EditedItem(item);
         };
         void Enter()
         {

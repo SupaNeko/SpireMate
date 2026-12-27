@@ -185,3 +185,9 @@ if ($Human) { $checks += @('--human', $Human.ToUpperInvariant()) }
 if ($Mode -ne 'load') { $checks += @('--bot', $Bot) }
 python @checks
 if ($LASTEXITCODE) { throw "Integration check failed for $testId" }
+if ($SettingsProfile -and ($Mode -eq 'load' -or $Scenario -eq 'partyOnline')) {
+    $prior = Get-FileHash -LiteralPath "$root\.work\logs\$SettingsProfile\profile-1\SpireMateLabHost\settings.json"
+    $current = Get-FileHash -LiteralPath "$logs\profile-1\SpireMateLabHost\settings.json"
+    if ($prior.Hash -ne $current.Hash) { throw 'Joining online or loading a save changed the local preset' }
+    Write-Output 'Verified local settings unchanged'
+}

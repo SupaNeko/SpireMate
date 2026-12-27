@@ -1,5 +1,19 @@
 # 尖塔搭子验证记录
 
+## v0.7.3 · 药水偏好、组队记忆和出牌受限
+
+仅用 Windows 无窗口副本和临时存档。联机测试在同一台电脑启动两个或三个游戏进程，真人席位由测试驱动操作。
+
+- **药水偏好**　通过游戏设置窗口搜索并修改药水，检查「已调整」、翻页、单项恢复和二次确认重置。用真实奖励流程验证 AI 跳过污浊药水后仍能领取同页的 7 金币和格挡药水。商店中买得起的禁拿药水不会进入购买候选。强制领取、事件直接赠送和战斗内获得的禁拿药水都通过游戏动作队列丢弃。真人席位保留自己的药水，双端核对药水栏与 F8 记录。
+- **开局同步**　给每名 AI 一瓶禁拿的火焰药水。曾复现房主在客机加载完第一张地图前提交丢弃，导致客机报告房间不匹配。改用地图投票的就绪检查后，在正式版经典模型和测试版团队模型上分别用两个客户端和两名 AI 复测。测试版另测三个客户端和一名 AI。所有客户端均能继续通过事件、商店与战斗，库存和日志一致。
+- **保留药水和续局**　给铁甲战士 AI 药水腰带和三瓶污浊药水。在高伤害战斗中使用「保留」，第四回合开始时三瓶仍在。用「不拿」设置重新加载战斗开始时的存档，第一回合三瓶均被丢弃，F8 逐瓶记录，原有日志、模型、出手方式和本机设置保持不变。离线测试还覆盖了药水槽被替换或移除、投递失败、重复丢弃、暂停和结束回合后收到药水。
+- **组队记忆**　正式版先用团队模型和三名 AI 开局。重启后在编辑前检查模型、席位顺序、职业、名字和三种出手方式。改为经典模型和两名 AI 后，准备前文件保持原样，开局后用测试版日语界面重新读取。线上新房间没有预填本地 AI，也没改写本地配置。
+- **切换版本及续局**　测试版的愚者席位切回正式版时回退到铁甲战士，保留名字和出手方式。另用两名 AI 的新配置读取原来的三名 AI 存档，原队伍打到第二层，设置文件校验值不变。测试脚本通过 `--fastmp=load` 进入大厅后立即准备时，曾两次触发 Godot 句柄异常。脚本等公共资源加载完再准备后，相同存档通过检查。没有修改玩家的加载流程。
+- **女王战**　常规牌组未复现玩家报告的卡死。将第一场战斗换成女王，再给 AI 三张零费「中和」，确认第二回合打出一张受缚牌后，余下两张不再可用。AI 在还剩 3 点能量时正常结束回合。
+- **模拟拒绝**　仅在测试驱动中，第二回合让已进入候选列表的受缚牌在提交时被拒绝。原逻辑连续尝试 41 次仍未推进。加入保护后，经典模型和团队模型均能在同一局面下跳过已拒绝的牌，F8 逐次记录。第三回合重新出牌，战斗推进至第四回合。这个用例验证了防护效果，无法确定玩家遇到的原因相同。
+- **两名智能搭子**　用 v0.7.2 的正式版游戏包对照，两名经典模型搭子分别使用全「痛击」或全「光束射线」的测试牌组，正常受缚时都能结束回合。额外模拟提交拒绝后，一名搭子尝试「痛击」44 次，另一名持续等待辅助。预览版最初只过滤了出牌者自己的候选，曾出现双方互等。现在所有搭子会按相同的可用辅助判断先后顺序。修复后两种牌组都能结束第二回合，第三回合继续出牌。离线测试还检查了手中另有普通攻击、目标部分失效以及两名搭子的检查顺序互换。
+- **回合结束后**　分别验证本地送牌和双端送能量。AI 都能撤销结束回合并重新行动。离线用例另覆盖无关出牌不唤醒、同名卡、合法回手、行动被取消和单个目标失效。
+
 ## v0.7.2 · 战斗暂停、禁选和未知牌代选
 
 Windows 上使用独立存档和无窗口游戏副本，禁用 Steam、声音和崩溃上报。线上场景由两个本机游戏进程通过 ENet 连接。测试驱动和测试卡牌仅在验证时加载，未放入发布包。
@@ -247,6 +261,14 @@ $beta = 'D:\Sts2Builds\v0.115.0'
 .\tools\Build.ps1 -GameDir $stable -BetaGameDir $beta -Lab
 $publicArgs = @{GameDir=$stable; Lane='second'; FromPackage=$true; Seconds=220}
 $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario potions -Mates 2 -Model classic -Timing smart -Bot DEFECT -Human IRONCLAD -Seed MATE0450 -Floors 4 -Languages zhs,jpn
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario potions -Mates 2 -Model universal -Timing smart -Bot DEFECT -Human IRONCLAD -Seed MATE0450 -Floors 4 -Languages jpn,eng
+$potionSettings = (Get-Content .\.work\current -Raw).Trim()
+.\tests\Run-Lab.ps1 @publicArgs -Scenario potionKeep -Model classic -ExpectFallback -Timing now -Bot IRONCLAD -Human IRONCLAD -Seed MATE0450 -Floors 1
+.\tests\Run-Lab.ps1 @betaArgs -Scenario potionKeep -Model universal -Timing after -Bot IRONCLAD -Human IRONCLAD -Seed MATE0450 -Floors 1
+$potionSave = (Get-Content .\.work\current -Raw).Trim()
+.\tests\Run-Lab.ps1 @betaArgs -Mode load -Scenario potionResume -Model universal -Timing after -Bot IRONCLAD -Human IRONCLAD -Seed MATE0450 -Floors 1 -SettingsProfile $potionSettings -ResumeProfile $potionSave
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -TwoGuests -Scenario potions -Mates 1 -Model universal -Timing smart -Bot DEFECT -Human IRONCLAD -Seed MATE0450 -Floors 4 -Languages zhs,jpn,eng
 .\tests\Run-Lab.ps1 @publicArgs -Scenario choiceAssist -Bot SILENT -Timing after -Floors 2
 .\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario choiceAssist -Mates 2 -Bot DEFECT -Timing mixed -Languages zhs,eng -Floors 2
 .\tests\Run-Lab.ps1 @betaArgs -Mode host -TwoGuests -Scenario choiceAssist -Mates 1 -Bot IRONCLAD -Timing smart -Model universal -Languages eng,zhs,jpn -Floors 2
@@ -318,6 +340,32 @@ $betaArgs = @{GameDir=$beta; Lane='lab'; FromPackage=$true; Seconds=220}
 ~~~powershell
 .\tests\Run-Lab.ps1 @publicArgs -Mode load -WithClient -ResumeProfile <正式版双端编号> -Mates 2 -Timing mixed -Floors 6
 .\tests\Run-Lab.ps1 @betaArgs -Mode load -ResumeProfile <测试版本地编号> -Mates 3 -Timing varied -Floors 6
+~~~
+
+### 复测开局记忆和女王战
+
+使用上面的 `$publicArgs`、`$betaArgs`，每次运行时只复制指定的设置或存档。`queenSupport` 给每名搭子三张零费「光束射线」，同时检查受缚和辅助等待。`queenReject` 和 `queenSupportReject` 只在测试驱动中模拟第二回合提交时拒绝出牌。女王用例的通过条件是正确结束回合并推进到第四回合，无需击败首领。
+
+~~~powershell
+.\tests\Run-Lab.ps1 @publicArgs -Scenario partySave -Human IRONCLAD -Bot SILENT -Model universal -Mates 3 -Timing varied -Floors 1 -Seed MATE0450
+$original = (Get-Content -LiteralPath .work/current -Raw).Trim()
+.\tests\Run-Lab.ps1 @publicArgs -Scenario partyRestore -SettingsProfile $original -Human IRONCLAD -Bot SILENT -Model universal -Mates 3 -Timing varied -Floors 1
+.\tests\Run-Lab.ps1 @publicArgs -Scenario partyEdit -SettingsProfile $original -Human IRONCLAD -Bot DEFECT -Model classic -Mates 2 -Timing smart -Floors 1
+$edited = (Get-Content -LiteralPath .work/current -Raw).Trim()
+.\tests\Run-Lab.ps1 @betaArgs -Scenario partyRestore -SettingsProfile $edited -Human IRONCLAD -Bot DEFECT -Model classic -Mates 2 -Timing smart -Floors 1 -Languages jpn
+.\tests\Run-Lab.ps1 @publicArgs -Mode load -ResumeProfile $original -SettingsProfile $edited -Human IRONCLAD -Model universal -Mates 3 -Timing varied -Floors 2
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario partyOnline -SettingsProfile $original -Human IRONCLAD -Bot DEFECT -Model classic -Mates 1 -Floors 1
+.\tests\Run-Lab.ps1 @betaArgs -Scenario partySave -Human IRONCLAD -Bot FOOL -Model universal -Mates 2 -Timing smart -Floors 1
+$withFool = (Get-Content -LiteralPath .work/current -Raw).Trim()
+.\tests\Run-Lab.ps1 @publicArgs -Scenario partyFallback -SettingsProfile $withFool -Human IRONCLAD -Bot IRONCLAD -Model universal -Mates 2 -Timing smart -Floors 1
+.\tests\Run-Lab.ps1 @publicArgs -Mode host -Scenario queen -Human IRONCLAD -Bot NECROBINDER -Model universal -Mates 2 -Timing smart -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @betaArgs -Scenario queenLocked -Human IRONCLAD -Bot SILENT -Model universal -Timing after -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @publicArgs -Scenario queenReject -Human IRONCLAD -Bot SILENT -Model classic -Timing after -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario queenReject -Human IRONCLAD -Bot SILENT -Model universal -Mates 2 -Timing varied -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @publicArgs -Scenario queenSupport -Human IRONCLAD -Bot DEFECT -Model classic -Mates 2 -Timing smart -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @publicArgs -Scenario queenSupportReject -Human IRONCLAD -Bot DEFECT -Model classic -Mates 2 -Timing smart -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @betaArgs -Mode host -Scenario queenSupportReject -Human IRONCLAD -Bot DEFECT -Model classic -Mates 2 -Timing smart -Floors 1 -Seed MATE0450
+.\tests\Run-Lab.ps1 @betaArgs -Scenario queenSupportReject -Human IRONCLAD -Bot DEFECT -Model universal -Mates 2 -Timing smart -Floors 1 -Seed MATE0450
 ~~~
 
 ### 复测战斗配合

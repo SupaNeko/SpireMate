@@ -47,14 +47,14 @@ namespace MegaCrit.Sts2.Core.Entities.Creatures
         public int CombatId => 7;
         public int CurrentHp => 30;
         public int MaxHp => 50;
-        public Creature? Monster => null;
+        public Creature? Monster => Intents.Count == 0 ? null : this;
         public Creature NextMove => this;
         public List<object> Intents { get; } = new();
     }
 }
 namespace MegaCrit.Sts2.Core.MonsterMoves.Intents
 {
-    public sealed class AttackIntent { public int GetTotalDamage(List<Creature> allies, Creature source) => 0; }
+    public sealed class AttackIntent(int damage = 0) { public int GetTotalDamage(List<Creature> allies, Creature source) => damage; }
 }
 namespace MegaCrit.Sts2.Core.Models
 {
@@ -82,8 +82,16 @@ namespace MegaCrit.Sts2.Core.Models
         public bool Enabled { get; set; } = true;
         public record Variable(int IntValue);
         public Dictionary<string, Variable> DynamicVars { get; } = new();
-        public bool CanPlay() => Enabled && Owner.PlayerCombatState is { } pcs &&
-            EnergyCost.Cost <= pcs.Energy && (HasStarCostX || Stars <= pcs.Stars);
+        public bool VetoOnSubmit { get; set; }
+        public bool CanPlay() => !VetoOnSubmit && CanPlay(out _, out _);
+        public bool CanPlay(out UnplayableReason reason, out AbstractModel? preventer)
+        {
+            preventer = null;
+            bool legal = Enabled && Owner.PlayerCombatState is { } pcs &&
+                EnergyCost.Cost <= pcs.Energy && (HasStarCostX || Stars <= pcs.Stars);
+            reason = legal ? UnplayableReason.None : UnplayableReason.Blocked;
+            return legal;
+        }
         public bool IsValidTarget(Creature? t) => TargetType switch
         {
             TargetType.AnyEnemy => t is { IsAlive: true, IsPlayer: false },
@@ -99,7 +107,8 @@ namespace MegaCrit.Sts2.Core.Models
         public TargetType TargetType { get; set; } = TargetType.Self;
         public bool PassesCustomUsabilityCheck { get; set; } = true;
         public bool CanThrowAtAlly() => true;
-        public bool IsValidTarget(Creature? target) => target?.IsAlive == true;
+        public bool IsValidTarget(Creature? target) =>
+            TargetType == TargetType.AllEnemies ? target == null : target?.IsAlive == true;
     }
 }
 namespace MegaCrit.Sts2.Core.Entities.Players
@@ -185,7 +194,7 @@ namespace MegaCrit.Sts2.Core.Context
 }
 namespace MegaCrit.Sts2.Core.Entities.Multiplayer
 {
-    public enum ActionSynchronizerCombatState { PlayPhase, NotPlayPhase, EndTurnPhaseOne }
+    public enum ActionSynchronizerCombatState { PlayPhase, NotPlayPhase, EndTurnPhaseOne, NotInCombat }
 }
 namespace MegaCrit.Sts2.Core.GameActions
 {

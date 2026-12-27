@@ -31,9 +31,10 @@ internal sealed partial class Team
     private ulong nextThink;
     private Policy? policy;
     private readonly CombatTiming timing;
-    private readonly VoteMode routeMode = VoteSettings.Local.RouteMode;
-    private readonly VoteMode sharedEventMode = VoteSettings.Local.SharedEventMode;
-    private readonly bool contestRelics = VoteSettings.Local.ContestRelics;
+    private static VoteSettings Preferences => VoteSettings.Local;
+    private readonly VoteMode routeMode = Preferences.RouteMode;
+    private readonly VoteMode sharedEventMode = Preferences.SharedEventMode;
+    private readonly bool contestRelics = Preferences.ContestRelics;
     private static System.Threading.Tasks.Task? generatingMap;
 
     // Regeneration increments the vote generation before asynchronous relic hooks

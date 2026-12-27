@@ -17,7 +17,7 @@ internal static class SettingsProbe
     internal static T Find<T>(Node root, string name) where T : Node =>
         (T)(root.FindChild(name, true, false) ?? throw new Exception("No settings control " + name));
 
-    private static void Visible(Control ui)
+    internal static void Visible(Control ui)
     {
         if (!ui.IsVisibleInTree() || ui.Size.X < 1 || ui.Size.Y < 1 ||
             !new Rect2(Vector2.Zero, ui.GetViewportRect().Size).Encloses(ui.GetGlobalRect()))
@@ -31,7 +31,7 @@ internal static class SettingsProbe
         button.EmitSignal(BaseButton.SignalName.Pressed);
     }
 
-    private static void Select(Node root, string name, int index)
+    internal static void Select(Node root, string name, int index)
     {
         var picker = Find<OptionButton>(root, name);
         if (!picker.IsVisibleInTree() || picker.Disabled || index >= picker.ItemCount)
@@ -48,7 +48,7 @@ internal static class SettingsProbe
         return true;
     }
 
-    private static VoteSettings Saved()
+    internal static VoteSettings Saved()
     {
         string path = VoteSettings.SettingsPath;
         if (!path.StartsWith(System.Environment.GetEnvironmentVariable("APPDATA")! + Path.DirectorySeparatorChar,
@@ -233,6 +233,7 @@ internal static class SettingsProbe
 
     internal static bool LobbyReady(Node root)
     {
+        if (PotionProbe.Enabled) return PotionProbe.Configure(root);
         if (!EventProbe.Enabled && !ViewerProbe.Recording && !TimeoutProbe.Enabled && !TimeoutProbe.Rooms &&
             Scenario is not ("courtesy" or "yield"))
             return true;

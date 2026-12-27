@@ -435,4 +435,6 @@ Expect(Entry.Errors.Count == 0, "no error logging on expected undo or timing pat
 SmartChecks.Run(Expect);
 JointChecks.Run(Expect);
 PauseChecks.Run(Expect);
+RejectedPlayChecks.Run(Expect);
+PotionChecks.Run(Expect);
 Console.WriteLine($"Passed {checks} offline combat checks.");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -50,6 +51,11 @@ internal sealed partial class Team
             else if (legal.Verb == Verb.UsePotion && Bot.PotionSlots[legal.Source.Index] is { } potion)
                 watch.Potions.Add(potion);
         }
+        // Filtering a refused play must not make that same card look like a
+        // new gift when a teammate plays an unrelated card after we end.
+        foreach (var (card, _) in rejected)
+            if (pcs.Hand.Cards.Contains(card) && !watch.Cards.ContainsKey(card))
+                watch.Cards.Add(card, CostAndLevel(card));
         if (timing == CombatTiming.Smart)
             watch.Damage = DamageWindow.Read(context.State, Bot, decision.Actions);
         return watch;
@@ -111,6 +117,7 @@ internal sealed partial class Team
         {
             decision.Reset(DecisionKind.Combat, null, Run.GetPlayerSlotIndex(Bot), context: context);
             if (!CombatDecision.PreviewAfterUndo(cm, Manager, Bot, context, decision)) return true;
+            FilterRejected(context, pcs, decision);
             watch.LastActionId = revision;
             watch.NextProbe = now + 240;
             if (NewOpportunity(watch, pcs) is not { } reason) return true;

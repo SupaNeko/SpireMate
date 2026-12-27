@@ -14,6 +14,7 @@ try
     var settings = new VoteSettings(config);
     Expect(settings.ContestRelics && settings.AdjustedCards == 0, "legacy relic and card defaults");
     Expect(settings.RouteMode == VoteMode.FollowHost && !File.Exists(config), "initial default");
+    Expect(settings.AdjustedPotions == 0 && settings.PotionFor("FOUL_POTION") == PotionRule.Auto, "legacy potion default");
     settings.SelectRoute(VoteMode.Independent);
     Expect(new VoteSettings(config).RouteMode == VoteMode.Independent, "remember independent");
     Expect(settings.SharedEventOverride == null && settings.SharedEventMode == VoteMode.Independent, "events inherit route mode");
@@ -58,6 +59,27 @@ try
     Expect(readOnly.Problem != null && readOnly.RouteMode == VoteMode.Independent, "write failure keeps session preference");
     readOnly.SetOffset("CARD", -50);
     Expect(readOnly.Problem != null && readOnly.Offset("CARD") == -50, "read-only session keeps card offsets");
+    readOnly.SetPotion("FOUL_POTION", PotionRule.Keep);
+    Expect(readOnly.Problem != null && readOnly.PotionFor("FOUL_POTION") == PotionRule.Keep, "read-only potion preference");
+    File.WriteAllText(config, """{"potionRules":{"OTHER_BRANCH":"keep","A":-1,"B":"invalid","C":false,"":"reject"},"cardOffsets":{"CARD":-100}}""");
+    var bottles = new VoteSettings(config);
+    Expect(bottles.AdjustedPotions == 1 && bottles.PotionFor("OTHER_BRANCH") == PotionRule.Keep,
+        "malformed potion values never cause inventory changes");
+    bottles.SetPotion("FOUL_POTION", PotionRule.Reject);
+    bottles.SetPotion("INVALID", (PotionRule)77);
+    bottles.SetPotion(" ", PotionRule.Keep);
+    bottles.SelectLanguage("ja");
+    bottles = new VoteSettings(config);
+    Expect(bottles.PotionFor("FOUL_POTION") == PotionRule.Reject && bottles.PotionFor("OTHER_BRANCH") == PotionRule.Keep &&
+        bottles.AdjustedPotions == 2 && bottles.Offset("CARD") == -100, "potions survive relaunch, branch and language changes");
+    bottles.SetPotion("FOUL_POTION", PotionRule.Auto);
+    bottles.ClearOffsets();
+    bottles = new VoteSettings(config);
+    Expect(bottles.AdjustedPotions == 1 && bottles.PotionFor("FOUL_POTION") == PotionRule.Auto, "card reset leaves potions alone");
+    bottles.SetOffset("CARD", 100);
+    bottles.ClearPotions();
+    bottles = new VoteSettings(config);
+    Expect(bottles.AdjustedPotions == 0 && bottles.Offset("CARD") == 100 && bottles.Language == "ja", "potion reset is separate");
     File.WriteAllText(config, """{"other":7,"cardOffsets":{"BETA_ONLY":-100,"EMPTY":0,"INVALID":101,"NAN":"abc"},"contestRelics":"no"}""");
     var prefs = new VoteSettings(config);
     Expect(prefs.AdjustedCards == 1 && prefs.ContestRelics && !prefs.HostPicksUnknown && prefs.Offset("BETA_ONLY") == -100,
@@ -81,6 +103,46 @@ try
     Expect(reloaded.AdjustedCards == 0 && !reloaded.ContestRelics && reloaded.HostPicksUnknown && reloaded.Language == "ja" &&
         JsonDocument.Parse(File.ReadAllText(config)).RootElement.GetProperty("other").GetInt32() == 7,
         "reset only clears card overrides");
+    Expect(reloaded.LastLocalParty == null, "older preferences have no local team");
+    static bool SameParty(LocalParty? saved, LocalParty expected) =>
+        saved != null && saved.Model == expected.Model && saved.Seats.SequenceEqual(expected.Seats);
+    var party = new LocalParty(RunModel.Universal, [
+        new("DEFECT", "电光", CombatTiming.Smart), new("FOOL", "音符🎵", CombatTiming.AfterHumans),
+        new("IRONCLAD", "Front", CombatTiming.Immediate)]);
+    readOnly.RememberLocalParty(party);
+    Expect(readOnly.Problem != null && SameParty(readOnly.LastLocalParty, party), "read-only file keeps session party");
+    reloaded.RememberLocalParty(party);
+    var restart = new VoteSettings(config);
+    Expect(SameParty(restart.LastLocalParty, party), "ordered local party survives restart");
+    restart.SetOffset("OUTRAGE", -100);
+    restart.SelectLanguage("zh");
+    Expect(SameParty(new VoteSettings(config).LastLocalParty, party), "changing weights and language keeps party");
+    var smaller = new LocalParty(RunModel.Classic, [party.Seats[2], party.Seats[0]]);
+    restart.RememberLocalParty(smaller);
+    Expect(SameParty(new VoteSettings(config).LastLocalParty, smaller), "replace party without stale seats");
+    restart.RememberLocalParty(new LocalParty(RunModel.Classic, []));
+    Expect(SameParty(new VoteSettings(config).LastLocalParty, smaller), "empty lobby cannot replace the last team");
+    var afterStart = new VoteSettings(config);
+    Expect(!afterStart.ContestRelics && afterStart.HostPicksUnknown && afterStart.Language == "zh" &&
+        afterStart.Offset("OUTRAGE") == -100, "starting a party preserves other settings");
+    foreach (var seats in new[] { "[]", "[{} ,{}, {}, {}]", "[false]", "{}", "42", "[null]" })
+    {
+        File.WriteAllText(config, "{\"language\":\"ja\",\"lastLocalParty\":{\"seats\":" + seats + "}}");
+        Expect(new VoteSettings(config) is { LastLocalParty: null, Language: "ja" }, "reject malformed lineup " + seats);
+    }
+    File.WriteAllText(config, """{"lastLocalParty":{"model":"5","seats":[{"name":true,"timing":"9","character":"FOOL"}]}}""");
+    var partial = new VoteSettings(config).LastLocalParty;
+    Expect(partial is { Model: RunModel.Classic } && partial.Seats.Single() == new LocalMate("FOOL", "", CombatTiming.Immediate),
+        "invalid options fall back independently of a beta-only character ID");
+    const string damaged = "{\"cardOffsets\":{\"OUTRAGE\":-100}";
+    File.WriteAllText(config, damaged);
+    var unreadable = new VoteSettings(config);
+    unreadable.RememberLocalParty(party);
+    Expect(File.ReadAllText(config) == damaged && SameParty(unreadable.LastLocalParty, party),
+        "starting a run never overwrites an unreadable preferences file");
+    unreadable.SelectRoute(VoteMode.Independent);
+    unreadable.RememberLocalParty(smaller);
+    Expect(SameParty(new VoteSettings(config).LastLocalParty, smaller), "party save recovers after explicit repair");
 }
 finally
 {

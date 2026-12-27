@@ -73,6 +73,10 @@ internal static class SmartTiming
     internal static SmartWait Read(CombatManager cm, RunManager rm, Player actor, CombatContext board,
         IReadOnlyList<LegalAction> actions)
     {
+        // The policy can finish a spent hand immediately. The normal undo
+        // probe still catches a late gift after the seat ends.
+        if (!actions.Any(a => a.Verb == Verb.PlayCard)) return SmartWait.None;
+
         // Use a single strict order for every AI on this snapshot. Only a
         // ready support provider can be ahead of us. Providers never wait for
         // a human, and the highest-ranked provider cannot wait for another AI.
@@ -120,7 +124,7 @@ internal static class SmartTiming
             if (forHuman != null && (weight < Boost || !forHuman.WorthWaitingFor(card))) continue;
             if (card.TargetType is not (TargetType.AnyEnemy or TargetType.AnyAlly))
             {
-                if (card.IsValidTarget(null)) best = weight;
+                if (card.IsValidTarget(null) && !Team.RejectedSupport(board.State, card, null)) best = weight;
                 continue;
             }
             bool enemy = card.TargetType == TargetType.AnyEnemy;
@@ -131,6 +135,7 @@ internal static class SmartTiming
                 if (board.Hittable[j] != 1 || !target.IsAlive || !card.IsValidTarget(target)) continue;
                 if (!enemy && (!target.IsPlayer || target == seat.Player.Creature)) continue;
                 if (card.Id.Entry is "NAIL" or "UPROOT" && !Impaled(target)) continue;
+                if (Team.RejectedSupport(board.State, card, target)) continue;
                 best = weight;
                 break;
             }

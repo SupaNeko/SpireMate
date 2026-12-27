@@ -26,11 +26,15 @@
 | 2 人 | 1–2 名 | 房主创建标准在线房间，邀请朋友并点 **＋ 添加搭子** |
 | 3 人 | 1 名 | 好友到齐后由房主补上最后一个位置 |
 
+**v0.7.3** · 房主可以在[药水偏好](docs/Play.md#药水偏好)中决定搭子要不要拿药、用药。例如把「污浊药水」设为「保留」，搭子就不会主动使用它。选「不拿」还会跳过领取和购买，并在允许时丢弃已有的同种药水。
+
+[本地 AI 组队](docs/Play.md#一个人和-ai-玩)会记住上次实际开局的模型和队伍。战斗中如果某张牌提交后被游戏拒绝，搭子会重新选择，其他智能搭子也不会一直等这张牌。
+
 ## 安装
 
 **两个游戏版本共用一个安装包。** 房主和好友安装同一份，启动时自动匹配。切换游戏分支后不用重装模组。联机全员仍须使用相同的游戏版本。
 
-**v0.7.2** 支持[战斗中点击自己的角色暂停全部 AI](docs/Play.md#战斗中暂停-ai)，扩大了 −100 禁选的范围，新增[遇到未知卡牌时由房主代选](docs/Play.md#遇到未知卡牌时由房主代选)。同一份包还允许 [macOS 试用](docs/Play.md#macos-试用)。目前只在 Windows 上跑过游戏，Mac 真机加载和跨平台联机待验证。
+同一份包也可用于 [macOS 试用](docs/Play.md#macos-试用)。目前只在 Windows 上跑过游戏，Mac 真机加载和跨平台联机待验证。
 
 | Windows x64 游戏版本 | 真人和 AI 都能选择的职业 |
 | --- | --- |
@@ -41,7 +45,7 @@
 
 安装包内置六个职业的 SpireNet 模型和一套 SpireNet-Universal 团队模型。房主在游戏进程内用 CPU 推理，无需另装 Python、PyTorch、.NET SDK、推理服务或其他前置模组。AI 不需要联网或密钥。在线组队仍需正常的游戏联机连接。
 
-1. 退出游戏，下载完整包 [**SpireMate-0.7.2.zip**](https://github.com/SupaNeko/SpireMate/releases/download/v0.7.2/SpireMate-0.7.2.zip)，约 476 MiB。
+1. 退出游戏，下载完整包 [**SpireMate-0.7.3.zip**](https://github.com/SupaNeko/SpireMate/releases/download/v0.7.3/SpireMate-0.7.3.zip)，约 476 MiB。
 2. 把压缩包内的整个 `SpireMate` 文件夹放进游戏的 `mods` 目录。检查 `mods/SpireMate/` 里直接包含 `SpireMate.dll`、`SpireMateBeta.dll`、`SpireMate.json`、`NOTICE.txt` 和 `models` 文件夹。两个 DLL 都要保留。
 3. 启动游戏，启用模组，按提示重启。联机时全员使用相同的游戏版本、玩法模组及模组版本。
 
@@ -57,7 +61,7 @@ Choose **Language** in **SpireMate settings → Team preferences** or at the bot
 
 ## 玩起来
 
-- **尖塔搭子设置**可从主菜单、多人菜单或房主大厅打开。组队偏好和抓牌权重自动保存在房主电脑上，所有 AI 共用，开新局也会保留。
+- **尖塔搭子设置**可从主菜单、多人菜单或房主大厅打开。组队偏好、抓牌权重和药水偏好自动保存在房主电脑上，所有 AI 共用，开新局也会保留。
 - **抓牌权重**按多人牌、通用牌和职业查找。0 保持原评分，+100 用于奖励必选。−100 会过滤可自主选择的永久入牌，包括购买、复制和能预先看见赠牌的选项。战斗临时牌不受 −100 影响。[抓牌规则和强制选牌的例外](docs/Play.md#抓牌权重)
 - **推理超时**最多重试三次。仍超时会弹出气泡并写入 F8。事件跟随房主，其他场景只在这一步用内置策略。下次需要决策会重新启动推理。[超时和扣血事件](docs/Play.md#推理超时和扣血事件)
 - **本局模型**在添加第一名 AI 后出现。房主选「经典 SpireNet」（默认）或「团队 Universal」。前者按职业独立决策，后者在战斗中结合全队手牌给动作打分，协调多个 AI 的出手顺序。全队共用一项设置，开局后锁定，续局沿用。旧存档默认经典。
@@ -84,7 +88,9 @@ SpireMate is an unofficial co-op teammate mod for Slay the Spire 2 on Windows x6
 
 During combat, the host can click their own character and select **Pause AI**. Click again and select **Resume AI** after playing a key card. Ending the host’s turn also releases all AI teammates. Their individual timing settings still apply.
 
-In v0.7.2, −100 also excludes optional purchases, copies and other identifiable permanent deck gains. Temporary combat cards are unaffected. Choose **Team preferences → Unknown cards and mod cards → Host chooses** to require a host pick in F8 whenever a prompt includes an unfamiliar card. Closing F8 leaves the decision pending. Ordinary delayed single-card prompts still offer optional help after five seconds. macOS support remains experimental and untested on Apple hardware.
+In v0.7.3, open **SpireMate settings → Potions**. Choose **Keep · No combat use** to let AI pick up a potion without actively using or discarding it. Passive effects still trigger. **Reject · Discard** skips optional rewards and purchases, and discards bottles already held or received directly when allowed. The host’s choices apply to all AI. Local co-op also remembers the model and teammates from the last run you started.
+
+A weight of −100 also excludes optional purchases, copies and other identifiable permanent deck gains. Temporary combat cards are unaffected. Choose **Team preferences → Unknown cards and mod cards → Host chooses** to require a host pick in F8 whenever a prompt includes an unfamiliar card. Closing F8 leaves the decision pending. Ordinary delayed single-card prompts still offer optional help after five seconds. macOS support remains experimental and untested on Apple hardware.
 
 After adding an AI, the host chooses one **Run model** for all bots. **Classic** (default for new and legacy runs) uses character specialists. **Universal** scores legal actions across the party, including human hands. Only AI actions can be submitted. The choice persists on resume. Each bot can use **Act now** (default), **After humans** or **Smart**. After humans waits for all active humans to finish. Smart can wait up to five seconds for a playable human card. All Smart bots share this timer and reassess after a human play. Press **F8** for live status and the read-only combat log.
 
@@ -106,7 +112,9 @@ Windows x64 の通常版 v0.111.1 とベータ版 v0.115.0 に対応していま
 
 戦闘中、ホストが自分のキャラクターをクリックして「AI の行動を一時停止」を選ぶと、全AIが待機します。もう一度クリックして「AI の行動を再開」を選ぶか、ホストがターンを終了すると、元の行動順設定で再開します。
 
-v0.7.2 では、−100で購入や複製など任意のデッキ追加も除外できます。戦闘中の一時カードは除外しません。「チーム設定 → 未知のカード（Modを含む） → ホストが選択」を選ぶと、候補に未知のカードがあれば、ホストがF8で選ぶまで待機します。通常の単一カード選択が約5秒止まった場合は、任意で代行できます。macOSへの対応は試験段階で、実機での動作は未確認です。
+v0.7.3 では「SpireMate 設定 → ポーション設定」から種類ごとに設定できます。「保持・使用しない」なら入手しても戦闘中に自分から使ったり捨てたりしません。自動効果は発動します。「拒否・入手時に破棄」なら報酬と購入を見送り、所持済みの分や直接受け取った分も、操作できるようになり次第捨てます。ホストの設定が全AIに適用されます。ローカル協力プレイでは、前回開始時のモデルとチーム編成を記憶します。
+
+−100で購入や複製など任意のデッキ追加も除外できます。戦闘中の一時カードは除外しません。「チーム設定 → 未知のカード（Modを含む） → ホストが選択」を選ぶと、候補に未知のカードがあれば、ホストがF8で選ぶまで待機します。通常の単一カード選択が約5秒止まった場合は、任意で代行できます。macOSへの対応は試験段階で、実機での動作は未確認です。
 
 ## 从源码构建
 

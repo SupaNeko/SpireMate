@@ -64,7 +64,7 @@ internal sealed partial class Team
                 MerchantCardRemovalEntry when Bot.Deck.Cards.Any(c => c.IsRemovable && CardRank(c) < 16) => 52,
                 MerchantCardRemovalEntry when !Bot.Deck.Cards.Any(c => c.IsRemovable) => -1,
                 MerchantCardEntry c when c.CreationResult != null => CardRank(c.CreationResult.Card) + (c.IsOnSale ? 12 : 0),
-                MerchantPotionEntry when Bot.HasOpenPotionSlots => 20,
+                MerchantPotionEntry { Model: { } potion } when Bot.HasOpenPotionSlots && !RejectPotion(potion) => 20,
                 _ => -1
             };
         var entries = inv.AllEntries.ToList();

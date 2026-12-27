@@ -25,6 +25,53 @@ def digest(records: list[dict]) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest().upper()[:12]
 
 
+def verify_queen(args, host, logs, entries):
+    if args.scenario not in {"queen", "queenLocked", "queenReject", "queenSupport", "queenSupportReject"}:
+        return
+    for role, log in logs.items():
+        require("LAB queen advanced round=4" in log and "PUPPET_STRINGS_MOVE" in log,
+                f"{role} never progressed through the Queen's bindings")
+    require(not re.search(r"LAB queen seat=.* bad=[1-9]", host), "Policy was offered an illegal action")
+    seats = set(re.findall(r"LAB queen seat=(\d+)", host))
+    require(len(seats) == args.mates, "Missing Queen AI diagnostics")
+    for seat in seats:
+        for turn in (2, 3):
+            match(rf"LAB queen sent seat={seat} turn={turn} action=EndPlayerTurnAction", host)
+        match(rf"LAB queen seat={seat} turn=[23] .*blocked=[1-9]", host)
+        if args.scenario in {"queenLocked", "queenSupport"}:
+            match(rf"LAB queen seat={seat} turn=2 energy=3 bound=2 blocked=2 bad=0 pick=EndTurn", host)
+        if args.scenario in {"queenReject", "queenSupportReject"}:
+            attempts = re.findall(rf"LAB queen late veto card=\w+ seat={seat}\b", host)
+            require(1 <= len(attempts) <= 3, "Rejected row was retried indefinitely or never tested")
+            if args.scenario == "queenSupportReject":
+                match(rf"LAB queen late veto card=BEAM_CELL seat={seat}\b", host)
+            notes = [n for n in entries if str(n["Id"]) == seat and n["Turn"] == 2
+                     and '"log.playRejected"' in (n.get("Payload") or "")]
+            require(len(notes) == len(attempts), "F8 did not record each refused attempt exactly once")
+            require(f"LAB queen sent seat={seat} turn=2 action=PlayCardAction" not in host, "Disallowed action sent")
+            match(rf"LAB queen sent seat={seat} turn=3 action=PlayCardAction", host)
+
+
+def verify_party(args, host):
+    if not args.scenario.startswith("party"):
+        return
+    path = args.logs / "profile-1" / "SpireMateLabHost" / "settings.json"
+    party = json.loads(path.read_text("utf-8-sig"))["lastLocalParty"]
+    if args.scenario in {"partySave", "partyEdit", "partyOnline"}:
+        require("LAB party unchanged before start" in host, "Preset changed before game start")
+    if args.scenario in {"partyRestore", "partyFallback"}:
+        require("LAB party prefilled before edits" in host, "Did not inspect initial lobby controls")
+    if args.scenario == "partyOnline":
+        require(party["model"] == "Universal" and len(party["seats"]) == 3,
+                "Online party overwrote the local preset")
+        return
+    rows = re.findall(r"LAB seat (\d+) name=(\S+) role=(\w+) choices=", host)
+    modes = dict(re.findall(r"LAB timing (\d+) mode=(\w+)", host))
+    expected = [{"name": name, "character": role, "timing": modes[seat]} for seat, name, role in rows]
+    require(party["model"] == args.model.title() and len(expected) == args.mates and party["seats"] == expected,
+            "Saved local party differs from displayed names, classes, model, order or timing")
+
+
 def verify_events(args, host, logs, entries):
     require(args.floors == 5, "Use the four-event fixture with -Floors 5")
     seats = set(re.findall(r"Controlling \w+ AI=(\d+).*routes=Independent sharedEvents=Independent", host))
@@ -183,6 +230,47 @@ def verify_card_help(args, host, logs, entries):
 
 
 def verify_settings(args, host, logs, entries):
+    if args.scenario == "potionResume":
+        require(args.resume and "load" in logs, "Resume the potionKeep fixture with -Mode load")
+        seat = match(r"LAB potion verified seat=(\d+) bot=True foul=0", host)[1]
+        require(host.count(f"Player {seat} discarding potion FOUL_POTION") == 3 and
+                f"Player {seat} using potion FOUL_POTION" not in host, "Wrong treatment of restored bottles")
+        require(sum(str(n["Id"]) == seat and n["Turn"] > 0 and '"log.autoDiscard"' in (n.get("Payload") or "")
+                    for n in entries) == 3, "Restored inventory changes missing from combat history")
+        return
+    if args.scenario in {"potions", "potionKeep"}:
+        keep = args.scenario == "potionKeep"
+        match(rf"LAB potion UI ok rules={1 if keep else 3} ", host)
+        require(not re.search(r"\bTurn \d+ potion FOUL_POTION\b", host),
+                "Bot tried to use a protected potion")
+        require(not any('"log.discardFailed"' in (n.get("Payload") or "") for n in entries), "Potion discard failed")
+        for role, log in logs.items():
+            seats = re.findall(r"LAB potion verified seat=(\d+) bot=True foul=(\d+)", log)
+            require(len(seats) == args.mates and all(int(n) == (3 if keep else 0) for _, n in seats),
+                    f"{role} incorrect AI inventories")
+            require(len(re.findall(rf"LAB potion verified seat=\d+ bot=False foul={0 if keep else 1}", log)) == args.humans,
+                    f"{role} wrong human inventories")
+            for seat, _ in seats:
+                require(not re.search(rf"Player {seat} using potion FOUL_POTION\b", log),
+                        f"{role} used a protected potion")
+                if keep:
+                    require(f"Player {seat} discarding potion FOUL_POTION" not in log,
+                            f"{role} discarded a kept potion")
+                    continue
+                match(rf"LAB potion rewards ok seat={seat}", log)
+                match(rf"LAB potion combat gift seat={seat}", log)
+                require(log.count(f"Player {seat} discarding potion FIRE_POTION") == 1, f"{role} starting potion not discarded")
+                require(log.count(f"Player {seat} discarding potion FOUL_POTION") == 3, f"{role} expected three discards")
+        if not keep:
+            match(r"LAB potion shop filtered", host)
+            for seat, _ in seats:
+                match(rf"LAB potion shop stocked seat={seat} price=\d+", host)
+                notes = [n for n in entries if str(n["Id"]) == seat]
+                for key, count in (("log.skipPotion", 1), ("log.forcedPotion", 1), ("log.autoDiscard", 4)):
+                    selected = [n for n in notes if f'"{key}"' in (n.get("Payload") or "")]
+                    require(len(selected) == count, f"{seat} {key} did not match confirmed actions")
+                    if key == "log.autoDiscard":
+                        require(sum(n["Turn"] > 0 for n in selected) == 1, "Combat discard appeared on the wrong F8 page")
     if args.scenario == "weights":
         for floor in range(1, min(4, args.floors)):
             match(rf"LAB reward verified floor={floor} player=\d+ offered=\d+ index=", host)
@@ -502,6 +590,7 @@ def check(args):
             require(log.count("LAB proactive vote") == args.floors - 1, f"{role} missing proactive vote")
             require(log.count("LAB contest ") == args.floors - 1, f"{role} did not contest")
     require(len(observed) == 1, "Clients disagree on end state or journal")
+    verify_party(args, host)
     if args.bot:
         count = 6 if args.build == "v0.115.0" else 5
         seats = re.findall(rf"LAB seat (\d+) name=\S+ role=(\w+) choices={count}\b", host)
@@ -529,6 +618,7 @@ def check(args):
     if args.timing:
         verify_timing(args, host, logs, journal)
     entries = journal["Records"]
+    verify_queen(args, host, logs, entries)
     verify_play_pause(args, host, logs)
     verify_card_help(args, host, logs, entries)
     verify_settings(args, host, logs, entries)

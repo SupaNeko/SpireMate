@@ -130,7 +130,9 @@ public static class CombatDecision
         for (int i = 0; i < hand.Count; i++)
         {
             CardModel card = hand[i];
-            bool playable = s_hooks.CanPlay(card, out UnplayableReason reason, out AbstractModel? preventer);
+            // Match PlayCardAction's live legality check, including restrictions
+            // imposed by other mods outside the encoder's cached listeners.
+            bool playable = card.CanPlay(out UnplayableReason reason, out AbstractModel? preventer);
             seat.HandPlayable.Add(playable);
             seat.HandReason.Add(reason);
             seat.HandPreventer.Add(preventer);
@@ -176,7 +178,9 @@ public static class CombatDecision
             PotionModel? potion = slots[i];
             bool usable = false;
             bool discardable = false;
-            if (potion != null && beltOpen && !potion.IsQueued)
+            // Exclude protected bottles before generating actions and their
+            // observation flags, including the joint offer and undo preview.
+            if (potion != null && beltOpen && !potion.IsQueued && Team.CanChoosePotion(player, potion))
             {
                 discardable = true;
                 GameRef slot = GameRef.OfPotionSlot(player, i);

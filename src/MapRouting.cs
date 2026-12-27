@@ -17,6 +17,18 @@ internal sealed partial class Team
     private ulong? routeReadySince;
     private int routeGeneration;
 
+    // Room-zero actions are location-targeted. A slower client may still be
+    // constructing the act and cannot yet receive votes or belt changes.
+    private bool WaitingForInitialMap()
+    {
+        if (room is not MapRoom || Run.CurrentMapCoord != null) return false;
+        var sync = Manager.MapSelectionSynchronizer;
+        return generatingMap is { IsCompleted: false } || sync._acceptingVotesFromSource != Run.MapLocation ||
+            Host.ConnectedPeers.Any(peer => Run.Players.Any(p => p.NetId == peer.peerId &&
+                sync.GetVote(p)?.mapGenerationCount != sync.MapGenerationCount &&
+                Manager.InputSynchronizer.GetScreenType(p.NetId) != NetScreenType.Map));
+    }
+
     // Called after this seat has dealt with its combat rewards, prompts and room actions.
     private void VoteForRoute(ulong now)
     {
@@ -25,11 +37,7 @@ internal sealed partial class Team
         if (generatingMap is { IsCompleted: false } || pendingRouteVote is { IsCompleted: false } ||
             sync._acceptingVotesFromSource != source) return;
         int generation = sync.MapGenerationCount;
-        // The first room has one destination. A slower client can still be
-        // constructing the act and cannot yet receive votes for room zero.
-        if (room is MapRoom && Run.CurrentMapCoord == null && Host.ConnectedPeers.Any(peer =>
-                Run.Players.Any(p => p.NetId == peer.peerId && sync.GetVote(p)?.mapGenerationCount != generation &&
-                    Manager.InputSynchronizer.GetScreenType(p.NetId) != NetScreenType.Map))) return;
+        if (WaitingForInitialMap()) return;
         var previous = sync.GetVote(Bot);
         MapVote vote;
         Phrase label;

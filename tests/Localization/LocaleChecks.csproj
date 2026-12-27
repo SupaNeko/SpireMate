@@ -8,6 +8,6 @@
   </PropertyGroup>
   <Import Project="Offline.props"/>
   <ItemGroup>
-    <Compile Include="../../src/VoteSettings.cs;../../src/JournalNote.cs"/>
+    <Compile Include="../../src/VoteSettings.cs;../../src/JournalNote.cs;../../src/LocalParty.cs"/>
   </ItemGroup>
 </Project>

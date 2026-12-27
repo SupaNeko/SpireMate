@@ -5,8 +5,6 @@ using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireMate;
 
-// The numeric values also define the order of the lobby picker.
-internal enum CombatTiming { Immediate, AfterHumans, Smart }
 internal enum SmartWait { None, Human, Ally }
 
 // The game keeps disconnected seats in RunState and can give extra turns

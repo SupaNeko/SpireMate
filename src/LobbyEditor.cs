@@ -50,7 +50,7 @@ internal static partial class LobbyUI
     private static void Build(NCharacterSelectScreen screen, StartRunLobby lobby, CharacterModel[] roles, Control bar)
     {
         bool local = lobby.NetService is NetHostGameService { NetHost: CouchHost };
-        if (local && !Lobby.HasBot(lobby)) Lobby.Add(lobby, roles[0]);
+        if (local) Lobby.PopulateLocal(lobby, roles);
         var box = Ui.Panel(bar, "101B26F7", "8B7855", 12, 9);
         var content = Ui.Column(box);
         var head = Ui.Row(content, 12);
